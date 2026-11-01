@@ -838,6 +838,34 @@ func (s *Store) ClaimSpawn(node string) (*Spawn, error) {
 	return &sp, nil
 }
 
+// RecoverNode runs when a node starts. One process serves a node name, so a
+// starting node is serving nothing: any spawn still claimed or running on it was
+// orphaned by a crash, reboot, power loss or restart. Those go back to queued
+// with their session kept, so the node re-claims them and each agent resumes its
+// context. A spawn that was stopping is finished off as stopped. Without this,
+// orphaned spawns stay "running" forever and nobody delivers their mail.
+func (s *Store) RecoverNode(node string) (requeued, stopped int64, err error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, 0, err
+	}
+	defer tx.Rollback()
+	now := time.Now().Unix()
+	res, err := tx.Exec(`UPDATE spawns SET status='queued', updated_at=?
+		WHERE node=? AND status IN ('claimed','running')`, now, node)
+	if err != nil {
+		return 0, 0, fmt.Errorf("recover %q: %w", node, err)
+	}
+	requeued, _ = res.RowsAffected()
+	res, err = tx.Exec(`UPDATE spawns SET status='stopped', updated_at=?
+		WHERE node=? AND status='stopping'`, now, node)
+	if err != nil {
+		return 0, 0, fmt.Errorf("recover %q: %w", node, err)
+	}
+	stopped, _ = res.RowsAffected()
+	return requeued, stopped, tx.Commit()
+}
+
 func (s *Store) ClaimSpawnWait(ctx context.Context, node string, d time.Duration) (*Spawn, error) {
 	return pollUntil(ctx, d, func() (*Spawn, error) { return s.ClaimSpawn(node) })
 }

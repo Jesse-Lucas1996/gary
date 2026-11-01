@@ -244,6 +244,15 @@ func (c *Client) ResetSession(agent string) error {
 	return c.getJSON("POST", "/v1/spawns/reset", map[string]string{"agent": agent}, nil, reqTimeout)
 }
 
+func (c *Client) RecoverNode(node string) (int64, int64, error) {
+	var out struct {
+		Requeued int64 `json:"requeued"`
+		Stopped  int64 `json:"stopped"`
+	}
+	err := c.getJSON("POST", "/v1/nodes/recover", map[string]string{"node": node}, &out, reqTimeout)
+	return out.Requeued, out.Stopped, err
+}
+
 func (c *Client) TakeReset(id int64) (bool, error) {
 	var out struct {
 		Reset bool `json:"reset"`

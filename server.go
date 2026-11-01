@@ -441,6 +441,20 @@ func registerAPI(mux *http.ServeMux, s *Store) {
 		}
 		return ok{}, s.ResetSession(in.Agent)
 	})
+	handle(mux, "/v1/nodes/recover", func(r *http.Request) (any, error) {
+		var in struct{ Node string }
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		if in.Node == "" {
+			return nil, errors.New("node required")
+		}
+		rq, st, err := s.RecoverNode(in.Node)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]int64{"requeued": rq, "stopped": st}, nil
+	})
 	handle(mux, "/v1/spawns/take-reset", func(r *http.Request) (any, error) {
 		var in struct {
 			ID int64 `json:"id"`

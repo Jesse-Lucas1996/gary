@@ -51,6 +51,14 @@ func runNode(ctx context.Context, b Backend, node, claudeBin string, turnLimit t
 		return fmt.Errorf("cannot reach hub: %w", err)
 	}
 	fmt.Printf("gary node %q up (claude: %s)\n", node, r.claudeBin)
+	// Pick back up whatever this node was serving before it went down, so agents
+	// come back on their own after a reboot or power cut. A hub too old to know
+	// the endpoint costs only the recovery, never the node.
+	if rq, st, err := b.RecoverNode(node); err != nil {
+		fmt.Fprintf(os.Stderr, "gary node: recover: %v\n", err)
+	} else if rq > 0 || st > 0 {
+		fmt.Printf("gary node: recovered %d orphaned spawn(s), finished %d stopping\n", rq, st)
+	}
 
 	var wg sync.WaitGroup
 	go r.heartbeatLoop(ctx)

@@ -325,3 +325,41 @@ func TestClientClearAndReset(t *testing.T) {
 		t.Fatal("reset over the wire was not recorded")
 	}
 }
+
+// A node that dies leaves its spawns claimed/running/stopping. On restart it
+// must requeue the live ones (session kept), finish the stopping ones, and leave
+// other nodes' spawns alone.
+func TestClientRecoverNode(t *testing.T) {
+	c, s := testHub(t)
+	for _, n := range []string{"n1", "n2"} {
+		if err := s.Heartbeat(n, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run, _ := c.Spawn(SpawnSpec{Agent: "a", Node: "n1", Repo: "/tmp"})
+	clm, _ := c.Spawn(SpawnSpec{Agent: "b", Node: "n1", Repo: "/tmp"})
+	stp, _ := c.Spawn(SpawnSpec{Agent: "c", Node: "n1", Repo: "/tmp"})
+	other, _ := c.Spawn(SpawnSpec{Agent: "d", Node: "n2", Repo: "/tmp"})
+	_ = c.UpdateSpawn(run, "running", "sess-a", 0, "")
+	_ = c.UpdateSpawn(clm, "claimed", "", 0, "")
+	_ = c.UpdateSpawn(stp, "stopping", "", 0, "")
+	_ = c.UpdateSpawn(other, "running", "", 0, "")
+
+	rq, st, err := c.RecoverNode("n1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rq != 2 || st != 1 {
+		t.Fatalf("recover: requeued=%d stopped=%d, want 2 and 1", rq, st)
+	}
+	want := map[int64]string{run: "queued", clm: "queued", stp: "stopped", other: "running"}
+	for id, w := range want {
+		if got, _ := s.SpawnStatus(id); got != w {
+			t.Errorf("spawn %d: %s, want %s", id, got, w)
+		}
+	}
+	sp, err := s.ClaimSpawn("n1")
+	if err != nil || sp == nil || sp.ID != run || sp.SessionID != "sess-a" {
+		t.Fatalf("requeued spawn should be claimable with its session: %+v %v", sp, err)
+	}
+}

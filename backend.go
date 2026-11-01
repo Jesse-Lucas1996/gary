@@ -32,6 +32,7 @@ type Backend interface {
 	Heartbeat(name, version string) error
 	Nodes() ([]Node, error)
 	Spawn(spec SpawnSpec) (int64, error)
+	RecoverNode(node string) (requeued, stopped int64, err error)
 	ClaimSpawnWait(ctx context.Context, node string, d time.Duration) (*Spawn, error)
 	UpdateSpawn(id int64, status, sessionID string, pid int, errMsg string) error
 	SpawnStatus(id int64) (string, error)
