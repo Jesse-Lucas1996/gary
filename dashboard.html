@@ -1374,7 +1374,9 @@ async function usageTick() {
     if (!body) return "";
     return `<span class="svc ${cls}${stale ? " stale" : ""}" title="${note}"><b>${name}</b> ${body}</span>`;
   };
-  const claude = u.error ? "" : group("Claude", "claude", [win("5h", u.five_hour), win("7d", u.seven_day)], u.stale,
+  // Per-model weekly caps (Fable) follow the overall windows, named after the model.
+  const models = (u.models || []).map(m => win(m.label, m));
+  const claude = u.error ? "" : group("Claude", "claude", [win("5h", u.five_hour), win("7d", u.seven_day), ...models], u.stale,
     u.stale ? `Claude subscription, as of ${ago(u.at)} ago (Anthropic is rate-limiting the usage check)` : "Claude subscription");
   const cx = u.codex;
   const codex = cx ? group("Codex", "codex",

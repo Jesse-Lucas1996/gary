@@ -14,7 +14,9 @@ func TestUsageReadsOAuthLogin(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth, gotBeta = r.Header.Get("Authorization"), r.Header.Get("anthropic-beta")
 		w.Write([]byte(`{"five_hour":{"utilization":4.0,"resets_at":"2026-01-01T10:00:00Z"},
-			"seven_day":{"utilization":21.0,"resets_at":"2026-01-03T12:00:00Z"},"seven_day_opus":null}`))
+			"seven_day":{"utilization":21.0,"resets_at":"2026-01-03T12:00:00Z"},"seven_day_opus":null,
+			"limits":[{"kind":"weekly_all","percent":21,"resets_at":"2026-01-03T12:00:00Z","scope":null},
+				{"kind":"weekly_scoped","percent":53,"resets_at":"2026-01-03T12:00:00Z","scope":{"model":{"id":null,"display_name":"Fable"},"surface":null}}]}`))
 	}))
 	defer upstream.Close()
 
@@ -39,6 +41,9 @@ func TestUsageReadsOAuthLogin(t *testing.T) {
 	}
 	if rep.Plan != "max" || rep.FiveHour == nil || rep.FiveHour.Percent != 4 || rep.SevenDay == nil || rep.SevenDay.Percent != 21 {
 		t.Fatalf("report: %s", rec.Body.String())
+	}
+	if len(rep.Models) != 1 || rep.Models[0].Label != "Fable" || rep.Models[0].Percent != 53 {
+		t.Fatalf("model limits: %+v", rep.Models)
 	}
 }
 

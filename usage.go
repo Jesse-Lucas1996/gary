@@ -38,13 +38,15 @@ var (
 type usageWindow struct {
 	Percent  float64 `json:"percent"`
 	ResetsAt string  `json:"resets_at"`
-	Label    string  `json:"label,omitempty"` // Codex windows: "5h", "7d", from the window length
+	Label    string  `json:"label,omitempty"` // Codex: "5h", "7d" from the window length; Claude models: the model name
 }
 
 type usageReport struct {
 	Plan     string       `json:"plan,omitempty"`
 	FiveHour *usageWindow `json:"five_hour,omitempty"`
 	SevenDay *usageWindow `json:"seven_day,omitempty"`
+	// Per-model weekly limits (Fable today), each labelled with the model's name.
+	Models []usageWindow `json:"models,omitempty"`
 	// When this reading was taken, and whether it's an older one served
 	// because the latest fetch failed.
 	At    string `json:"at,omitempty"`
@@ -167,6 +169,17 @@ func fetchUsage(hc *http.Client) (*usageReport, error) {
 			Utilization float64 `json:"utilization"`
 			ResetsAt    string  `json:"resets_at"`
 		} `json:"seven_day"`
+		// Limits beyond the overall ones; a model-scoped weekly cap carries the model's name.
+		Limits []struct {
+			Kind     string  `json:"kind"`
+			Percent  float64 `json:"percent"`
+			ResetsAt string  `json:"resets_at"`
+			Scope    *struct {
+				Model *struct {
+					DisplayName string `json:"display_name"`
+				} `json:"model"`
+			} `json:"scope"`
+		} `json:"limits"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		return nil, fmt.Errorf("decode usage: %w", err)
@@ -177,6 +190,12 @@ func fetchUsage(hc *http.Client) (*usageReport, error) {
 	}
 	if w := body.SevenDay; w != nil {
 		rep.SevenDay = &usageWindow{Percent: w.Utilization, ResetsAt: w.ResetsAt}
+	}
+	for _, l := range body.Limits {
+		if l.Kind != "weekly_scoped" || l.Scope == nil || l.Scope.Model == nil || l.Scope.Model.DisplayName == "" {
+			continue
+		}
+		rep.Models = append(rep.Models, usageWindow{Percent: l.Percent, ResetsAt: l.ResetsAt, Label: l.Scope.Model.DisplayName})
 	}
 	return rep, nil
 }
