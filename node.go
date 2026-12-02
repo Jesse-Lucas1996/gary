@@ -253,6 +253,9 @@ func (r *runner) turn(ctx context.Context, sp *Spawn, session string, m *Message
 		defer cancel()
 	}
 	cmd := exec.CommandContext(ctx, r.claudeBin, args...)
+	if err := useCLIProfile(cmd, sp); err != nil {
+		return "", "", err
+	}
 	cmd.Dir = sp.Repo
 	cmd.Stdin = strings.NewReader(inbound(m))
 	cmd.Stderr = os.Stderr
@@ -300,6 +303,9 @@ func (r *runner) codexTurn(ctx context.Context, sp *Spawn, session string, m *Me
 	if sp.Model != "" {
 		args = append(args, "--model", sp.Model)
 	}
+	if sp.ProfileUser != "" {
+		args = append(args, "-c", codexFileCredentials)
+	}
 	args = append(args, "-")
 
 	prompt := inbound(m)
@@ -312,6 +318,9 @@ func (r *runner) codexTurn(ctx context.Context, sp *Spawn, session string, m *Me
 		defer cancel()
 	}
 	cmd := exec.CommandContext(ctx, "codex", args...)
+	if err := useCLIProfile(cmd, sp); err != nil {
+		return "", "", err
+	}
 	cmd.Dir = sp.Repo
 	cmd.Stdin = strings.NewReader(prompt)
 	cmd.Stderr = os.Stderr

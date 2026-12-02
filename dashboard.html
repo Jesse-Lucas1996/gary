@@ -294,7 +294,7 @@
   dialog.manage form { padding: 1rem 1.1rem; display: grid; gap: .75rem; }
   dialog.manage h3 { margin: 0; font-size: 1rem; }
   .field { display: grid; gap: .25rem; min-width: 0; }
-  .field > span { color: var(--dim); font-size: .78rem; }
+  .field > span, .field > label { color: var(--dim); font-size: .78rem; }
   .field input, .field select, .field textarea {
     background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
     padding: .45rem .6rem; outline: none; width: 100%;
@@ -307,6 +307,9 @@
   .checks:empty::before { content: "none yet"; color: var(--faint); font-size: .84rem; }
   .dlgfoot { display: flex; justify-content: flex-end; gap: .5rem; align-items: center; }
   .dlgfoot .hint { flex: 1; }
+  #cli-provider { color: var(--accent); }
+  #cli-code { color: var(--text); font: 1.05rem var(--mono); user-select: all; }
+  #cli-signin { font: inherit; background: none; border: 0; cursor: pointer; padding: 0; font-size: .8rem; }
 
   .back { display: none; }
   @media (max-width: 720px) {
@@ -401,6 +404,7 @@
   <div class="spacer"></div>
   <div class="pulse" id="pulse"></div>
   <span class="usage" id="usage" title="Claude and Codex usage"></span>
+  <button class="signout" type="button" id="cli-signin" hidden>CLI sign-in</button>
   <a class="signout" id="signout" href="logout">sign out</a>
 </header>
 
@@ -516,6 +520,30 @@
   </form>
 </dialog>
 
+<dialog class="manage" id="cli-dlg" aria-labelledby="cli-title">
+  <form id="cli-form">
+    <h3 id="cli-title">CLI sign-in</h3>
+    <div class="field">
+      <label for="cli-runtime">CLI</label>
+      <select id="cli-runtime"><option value="claude">Claude Code</option><option value="codex">Codex</option></select>
+    </div>
+    <div class="hint" id="cli-status" role="status"></div>
+    <a id="cli-provider" target="_blank" rel="noopener noreferrer" hidden></a>
+    <code id="cli-code" hidden></code>
+    <div id="cli-enter" hidden>
+      <label class="field"><span>One-time code from Claude</span>
+        <input id="cli-input" type="password" autocomplete="off" spellcheck="false" maxlength="2048">
+      </label>
+    </div>
+    <div class="hint bad" id="cli-error" role="alert"></div>
+    <div class="dlgfoot">
+      <button type="button" class="stop" data-close>Close</button>
+      <button type="button" class="stop" id="cli-cancel" hidden>Cancel sign-in</button>
+      <button type="submit" class="send" id="cli-action">Start sign-in</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog class="manage" id="agent-dlg">
   <form id="agent-form">
     <h3>New agent</h3>
@@ -538,6 +566,9 @@
         <option value="plan">plan</option>
         <option value="default">default</option>
       </select></label>
+      <div id="agent-cli-profile" hidden>
+        <label class="field"><span>CLI sign-in profile</span><select name="profile_user"></select></label>
+      </div>
       <label class="field"><span>system prompt</span><textarea name="prompt"></textarea></label>
     </div>
     <div class="field"><span>channels</span><div class="checks" id="agent-chans"></div></div>
@@ -824,6 +855,88 @@ async function api(path, body) {
   return out;
 }
 
+const cliActive = new Set(["starting", "pending", "finishing", "cancelling"]);
+let cliView = {};
+let cliEpoch = 0;
+let cliBusy = false;
+let cliTimer;
+
+function renderCLILogin() {
+  const {status, url, code} = cliView;
+  const codex = $("cli-runtime").value === "codex";
+  const active = cliActive.has(status);
+  const entering = status === "pending" && !codex;
+  $("cli-status").textContent = {
+    idle: "Sign in to your own account for Gary workers on this server.",
+    starting: "Waiting for the CLI to start…",
+    pending: codex ? "Open ChatGPT and enter the device code below." : "Open Claude, then paste its one-time code here.",
+    finishing: "Waiting for Claude to finish signing in…",
+    cancelling: "Cancelling sign-in…",
+    cancelled: "Sign-in cancelled.",
+    expired: "Sign-in expired. Start again for a new code.",
+    failed: codex ? "Codex sign-in failed. Check that device code sign-in is enabled in ChatGPT." :
+      "Claude Code sign-in failed. Start again for a new code.",
+    complete: "Your CLI profile has been signed in on this server."
+  }[status] || "Checking your profile…";
+  const link = $("cli-provider");
+  link.hidden = !url;
+  if (url) link.href = url;
+  else link.removeAttribute("href");
+  link.textContent = codex ? "Open ChatGPT sign-in" : "Open Claude sign-in";
+  $("cli-code").hidden = !code;
+  $("cli-code").textContent = code || "";
+  $("cli-enter").hidden = !entering;
+  if (!entering) $("cli-input").value = "";
+  $("cli-cancel").hidden = !active || status === "cancelling";
+  $("cli-cancel").disabled = cliBusy;
+  $("cli-action").hidden = active && !entering;
+  $("cli-action").disabled = cliBusy || !status;
+  $("cli-action").textContent = entering ? "Submit code" : status === "complete" ? "Sign in again" : "Start sign-in";
+}
+
+async function refreshCLILogin(action, code) {
+  if (!$("cli-dlg").open || cliBusy) return;
+  const epoch = cliEpoch;
+  clearTimeout(cliTimer);
+  cliBusy = true;
+  if (action) $("cli-error").textContent = "";
+  renderCLILogin();
+  try {
+    const endpoint = "api/cli-login?runtime=" + $("cli-runtime").value;
+    let result;
+    if (action) result = await api(endpoint, {action, code});
+    else {
+      const resp = await fetch(endpoint, {cache: "no-store"});
+      if (!resp.ok) throw new Error("Could not load CLI sign-in.");
+      result = await resp.json();
+    }
+    if (epoch === cliEpoch) {
+      cliView = result;
+      $("cli-error").textContent = "";
+    }
+  } catch (error) {
+    if (epoch === cliEpoch) $("cli-error").textContent = error.message;
+  } finally {
+    if (epoch === cliEpoch) {
+      cliBusy = false;
+      renderCLILogin();
+      if (!cliView.status || cliActive.has(cliView.status)) {
+        cliTimer = setTimeout(refreshCLILogin, 1500);
+      }
+    }
+  }
+}
+
+function resetCLILogin() {
+  clearTimeout(cliTimer);
+  cliEpoch++;
+  cliBusy = false;
+  cliView = {};
+  $("cli-error").textContent = "";
+  renderCLILogin();
+  if ($("cli-dlg").open) refreshCLILogin();
+}
+
 // Report a failed room action where the composer shows its errors.
 async function roomAction(fn) {
   const hint = $("compose-hint");
@@ -946,6 +1059,12 @@ function agentFormChanged() {
   const f = $("agent-form").elements, name = f.name.value.trim();
   $("agent-spawn").style.display = f.node.value ? "" : "none";
   $("agent-go").textContent = f.node.value ? "Start" : "Register";
+  const profiles = f.node.value === state.cli_profile_node ? state.cli_profile_users : [];
+  const profileUser = f.profile_user.value;
+  $("agent-cli-profile").hidden = !profiles?.length;
+  f.profile_user.replaceChildren(new Option("Server default", ""),
+    ...(profiles || []).map(user => new Option(user, user)));
+  f.profile_user.value = profiles?.includes(profileUser) ? profileUser : "";
   $("agent-room-name").textContent = `#${name || "<name>"}-agent`;
   if (copied && (copied.prompt === null || f.prompt.value === copied.prompt)) {
     const old = copied.spawn.agent;
@@ -971,8 +1090,10 @@ async function createAgent(e) {
       for (const m of [...who, name]) await api("v1/channels/join", {Channel: own, Agent: m});
     }
     for (const c of checked(e.target, "chan")) await api("v1/channels/join", {Channel: c, Agent: name});
-    if (node) await api("v1/spawn", {agent: name, node, repo, prompt: f.prompt.value, model: f.model.value.trim(),
-                                     permission_mode: f.permission_mode.value, runtime});
+    const profile_user = f.profile_user.value;
+    if (node) await api(profile_user ? "v1/spawn/profile" : "v1/spawn",
+                       {agent: name, node, repo, prompt: f.prompt.value, model: f.model.value.trim(),
+                        permission_mode: f.permission_mode.value, runtime, profile_user});
     $("agent-dlg").close();
   } catch (ex) {
     err.textContent = String(ex.message || ex);
@@ -1317,6 +1438,7 @@ function setTab(name) {
 function render() {
   $("db-path").textContent = state.db_path || "";
   $("signout").style.display = state.login ? "inline" : "none";
+  $("cli-signin").hidden = !state.cli_login;
 
   const nodes = state.nodes || [];
   const staleAfter = state.stale_after || 90, now = Date.now() / 1000;
@@ -1398,6 +1520,21 @@ $("agent-form").onsubmit = createAgent;
 $("agent-copy").onchange = e => copyFrom(e.target.value);
 $("agent-form").elements.name.oninput = agentFormChanged;
 $("agent-form").elements.node.onchange = agentFormChanged;
+$("cli-signin").onclick = () => {
+  $("cli-dlg").showModal();
+  resetCLILogin();
+};
+$("cli-runtime").onchange = resetCLILogin;
+$("cli-dlg").onclose = resetCLILogin;
+$("cli-cancel").onclick = () => refreshCLILogin("cancel");
+$("cli-form").onsubmit = e => {
+  e.preventDefault();
+  if (cliView.status === "pending" && $("cli-runtime").value === "claude") {
+    refreshCLILogin("submit", $("cli-input").value);
+  } else if (!cliActive.has(cliView.status)) {
+    refreshCLILogin("start");
+  }
+};
 $("new-person").onclick = () => personDialog();
 $("person-form").onsubmit = savePerson;
 $("compose-attach").onclick = () => $("compose-file").click();

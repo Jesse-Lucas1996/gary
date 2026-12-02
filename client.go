@@ -211,12 +211,16 @@ func (c *Client) Spawn(spec SpawnSpec) (int64, error) {
 	var out struct {
 		ID int64 `json:"id"`
 	}
-	return out.ID, c.getJSON("POST", "/v1/spawn", spec, &out, reqTimeout)
+	path := "/v1/spawn"
+	if spec.ProfileUser != "" {
+		path += "/profile"
+	}
+	return out.ID, c.getJSON("POST", path, spec, &out, reqTimeout)
 }
 
 func (c *Client) ClaimSpawnWait(ctx context.Context, node string, d time.Duration) (*Spawn, error) {
 	raw, err := c.doCtx(ctx, "POST", "/v1/nodes/claim",
-		map[string]any{"node": node, "wait_ms": d.Milliseconds()}, d+reqTimeout)
+		map[string]any{"node": node, "wait_ms": d.Milliseconds(), "cli_profiles": true}, d+reqTimeout)
 	if err != nil {
 		return nil, err
 	}

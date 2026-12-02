@@ -26,6 +26,7 @@ type serveOpts struct {
 	api      bool
 	dbPath   string
 	users    *userStore
+	cliLogin *cliLogin
 }
 
 func serveHub(s *Store, o serveOpts) error {
@@ -48,8 +49,11 @@ func hubHandler(s *Store, o serveOpts) http.Handler {
 	}
 	mux := http.NewServeMux()
 	if o.api {
-		registerAPI(mux, s)
+		registerAPI(mux, s, o)
 		registerUsers(mux, s, o)
+		if o.cliLogin != nil {
+			o.cliLogin.register(mux, o)
+		}
 	}
 	registerDashboard(mux, s, o)
 	registerLogin(mux, o)
@@ -262,7 +266,7 @@ func tokenOK(want, got string) bool {
 	return subtle.ConstantTimeCompare([]byte(want), []byte(got)) == 1
 }
 
-func registerAPI(mux *http.ServeMux, s *Store) {
+func registerAPI(mux *http.ServeMux, s *Store, o serveOpts) {
 	registerFiles(mux, s)
 	handle(mux, "/v1/register", func(r *http.Request) (any, error) {
 		var in struct{ Name, Description, Node string }
@@ -382,25 +386,49 @@ func registerAPI(mux *http.ServeMux, s *Store) {
 	})
 	handle(mux, "/v1/nodes/claim", func(r *http.Request) (any, error) {
 		var in struct {
-			Node   string `json:"node"`
-			WaitMS int64  `json:"wait_ms"`
+			Node        string `json:"node"`
+			WaitMS      int64  `json:"wait_ms"`
+			CLIProfiles bool   `json:"cli_profiles"`
 		}
 		if err := decode(r, &in); err != nil {
 			return nil, err
 		}
-		return pollUntil(r.Context(), waitFor(in.WaitMS), func() (*Spawn, error) { return s.ClaimSpawn(in.Node) })
+		return pollUntil(r.Context(), waitFor(in.WaitMS), func() (*Spawn, error) {
+			return s.claimSpawn(in.Node, in.CLIProfiles)
+		})
 	})
-	handle(mux, "/v1/spawn", func(r *http.Request) (any, error) {
+	spawn := func(r *http.Request) (any, error) {
 		var spec SpawnSpec
 		if err := decode(r, &spec); err != nil {
 			return nil, err
+		}
+		if spec.ProfileUser != "" || r.URL.Path == "/v1/spawn/profile" {
+			if !o.cliLogin.allows(spec.ProfileUser) || spec.Node != o.cliLogin.node || !o.users.exists(spec.ProfileUser) {
+				return nil, fmt.Errorf("%w: this account has no CLI profile on that node", ErrGuard)
+			}
+			rt := spec.Runtime
+			if rt == "" {
+				rt = "claude"
+			}
+			if !loginRuntime(rt) {
+				return nil, fmt.Errorf("%w: unknown CLI", ErrGuard)
+			}
+			home, err := cliProfileHome(spec.Node, spec.ProfileUser, rt)
+			if err != nil {
+				return nil, err
+			}
+			if !signedInCLIProfile(home) {
+				return nil, fmt.Errorf("%w: complete %s sign-in in Gary first", ErrGuard, rt)
+			}
 		}
 		id, err := s.Spawn(spec)
 		if err != nil {
 			return nil, err
 		}
 		return map[string]int64{"id": id}, nil
-	})
+	}
+	handle(mux, "/v1/spawn", spawn)
+	handle(mux, "/v1/spawn/profile", spawn)
 	handle(mux, "/v1/spawns", func(r *http.Request) (any, error) {
 		return nonNil(s.Spawns(intParam(r, "limit", 100)))
 	})
@@ -660,12 +688,24 @@ func registerDashboard(mux *http.ServeMux, s *Store, o serveOpts) {
 			channels, msgs, agents, spawns = guestView(me, channels, msgs, agents, spawns)
 			path = ""
 		}
+		var profileUsers []string
+		var profileNode string
+		if !guest && o.cliLogin != nil {
+			profileNode = o.cliLogin.node
+			for _, user := range o.users.names() {
+				if o.cliLogin.allows(user) {
+					profileUsers = append(profileUsers, user)
+				}
+			}
+		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
 			"agents": nilAsEmpty(agents), "messages": nilAsEmpty(msgs),
 			"nodes": nilAsEmpty(nodes), "spawns": nilAsEmpty(spawns),
 			"channels": nilAsEmpty(channels), "me": me, "guest": guest,
 			"db_path": path, "api": api, "login": !o.users.empty(), "stale_after": int64(3 * heartbeatEvery / time.Second),
+			"cli_login":        o.cliLogin.available(o, r),
+			"cli_profile_node": profileNode, "cli_profile_users": nilAsEmpty(profileUsers),
 		})
 	})
 }

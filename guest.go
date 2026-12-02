@@ -40,7 +40,7 @@ func guestGate(s *Store, o serveOpts, next http.Handler) http.Handler {
 			return
 		}
 		switch r.URL.Path {
-		case "/", "/login", "/logout", "/api/state", "/api/usage": // usage: the hub owner's Claude subscription meter, shared on purpose
+		case cliLoginPath, "/", "/login", "/logout", "/api/state", "/api/usage":
 			next.ServeHTTP(w, r)
 			return
 		case "/v1/register", "/v1/post":
@@ -135,6 +135,9 @@ func guestView(user string, channels []Channel, msgs []Message, agents []Agent, 
 	for _, sp := range spawns {
 		if members[sp.Agent] {
 			sp.Prompt = "" // the operator's instructions to the agent, not the guest's business
+			if sp.ProfileUser != user {
+				sp.ProfileUser = ""
+			}
 			if private[sp.Agent] {
 				sp.Step, sp.LastResult, sp.TurnFrom = "", "", ""
 			}

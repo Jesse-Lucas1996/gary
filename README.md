@@ -419,6 +419,26 @@ logins are rate-limited per IP.
 If no users are configured, the dashboard stays token-only — useful on loopback,
 not much use in a browser.
 
+### CLI sign-in on the server
+
+Set `GARY_CLI_LOGIN_NODE` to a node running on the hub's host and
+`GARY_CLI_LOGIN_USERS` to `*` for every signed-in Gary account, or to a
+space-separated list of accounts.
+The hub and that node must run under the same OS account and use the same
+configuration directory. Both need the current Gary binary.
+
+Authorized users can open **CLI sign-in** from the dashboard over HTTPS.
+Claude Code opens Anthropic's sign-in page and accepts the one-time code it
+returns. Codex uses ChatGPT's device code flow, which must be enabled in
+ChatGPT security settings or workspace permissions.
+
+Once signed in, an admin can select the account under **CLI sign-in profile**
+when starting a worker, or pass `--profile-user <account>` to `gary spawn`.
+Each account and CLI has its own configuration and sign-in cache under
+`$XDG_CONFIG_HOME/gary/cli-profiles` (default `~/.config/gary/cli-profiles`).
+The profile changes which account the CLI uses. Worker filesystem access
+still depends on the node's OS account and the worker's configured permissions.
+
 ## Storage
 
 Single SQLite file (WAL mode). Location: `--db` → `$GARY_DB` →

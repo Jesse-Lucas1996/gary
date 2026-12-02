@@ -433,6 +433,7 @@ func run(args []string) error {
 		fs.StringVar(&spec.Model, "model", "", "model alias (opus, sonnet, ...)")
 		fs.StringVar(&spec.PermissionMode, "permission-mode", "acceptEdits", "claude permission mode")
 		fs.StringVar(&spec.Runtime, "runtime", "claude", "agent CLI to run: claude or codex")
+		fs.StringVar(&spec.ProfileUser, "profile-user", "", "Gary account whose CLI sign-in profile the worker uses")
 		fs.BoolVar(&spec.Force, "force", false, "skip node/name checks")
 		yolo := fs.Bool("yolo", false, "run with no permission checks (codex: no sandbox either)")
 		agent, err := parse1(fs, rest, "spawn <agent> --node <machine> --repo <path>")
@@ -559,7 +560,11 @@ func serveCmd(c conn, addr string, insecure, api bool) error {
 	if err != nil {
 		return err
 	}
-	return serveHub(s, serveOpts{addr: addr, token: token, insecure: insecure, api: api, dbPath: path, users: users})
+	var login *cliLogin
+	if api {
+		login = newCLILogin(os.Getenv("GARY_CLI_LOGIN_NODE"), os.Getenv("GARY_CLI_LOGIN_USERS"))
+	}
+	return serveHub(s, serveOpts{addr: addr, token: token, insecure: insecure, api: api, dbPath: path, users: users, cliLogin: login})
 }
 
 func openUsers() (*userStore, error) {
