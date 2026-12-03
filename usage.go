@@ -29,10 +29,44 @@ var (
 		if d := os.Getenv("CLAUDE_CONFIG_DIR"); d != "" {
 			return filepath.Join(d, ".credentials.json")
 		}
+		if h := usageProfileHome("claude"); h != "" {
+			if p := filepath.Join(h, ".claude", ".credentials.json"); fileExists(p) {
+				return p
+			}
+		}
 		home, _ := os.UserHomeDir()
 		return filepath.Join(home, ".claude", ".credentials.json")
 	}
 )
+
+// usageProfileHome is the CLI sign-in profile the dashboard's usage meter reads: agents run on the profile a
+// gary user connected from the dashboard (cli_login.go), not on the host account's own ~/.claude or ~/.codex
+// login, so the meter must read that profile to show the usage agents actually spend. The user is
+// GARY_USAGE_USER, default "admin" (the hub owner), on node GARY_CLI_LOGIN_NODE. "" when CLI login is off; the
+// callers then fall back to the host account's login as before.
+func usageProfileHome(runtime string) string {
+	node := os.Getenv("GARY_CLI_LOGIN_NODE")
+	if node == "" {
+		return ""
+	}
+	user := os.Getenv("GARY_USAGE_USER")
+	if user == "" {
+		user = "admin"
+	}
+	h, err := cliProfileHome(node, user, runtime)
+	if err != nil {
+		return ""
+	}
+	return h
+}
+
+// The real lookups, kept for tests (TestMain swaps the vars for temp paths).
+var defaultUsageCredsPath, defaultCodexSessionsDir = usageCredsPath, codexSessionsDir
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
 
 // usageWindow is one rolling limit window: percent used and when it resets.
 type usageWindow struct {
@@ -242,6 +276,11 @@ func registerUsage(mux *http.ServeMux) {
 var codexSessionsDir = func() string {
 	if d := os.Getenv("CODEX_HOME"); d != "" {
 		return filepath.Join(d, "sessions")
+	}
+	if h := usageProfileHome("codex"); h != "" {
+		if p := filepath.Join(h, ".codex", "sessions"); fileExists(p) {
+			return p
+		}
 	}
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".codex", "sessions")
