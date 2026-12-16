@@ -691,6 +691,16 @@ func registerDashboard(mux *http.ServeMux, s *Store, o serveOpts) {
 			http.Error(w, err.Error(), 500)
 			return
 		}
+		tasks, err := s.Tasks(TaskFilter{})
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		locks, err := s.Locks()
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
 		// Who the browser posts as. A signed-in account posts under its own name;
 		// a token-only viewer falls back to a shared "dashboard" identity.
 		me := sessionUser(o, r)
@@ -701,7 +711,7 @@ func registerDashboard(mux *http.ServeMux, s *Store, o serveOpts) {
 		path := dbPath
 		if guest {
 			channels, msgs, agents, spawns = guestView(me, channels, msgs, agents, spawns)
-			path = ""
+			tasks, locks, path = nil, nil, "" // the board is the operators' business
 		}
 		var profileUsers []string
 		var profileNode string
@@ -718,6 +728,7 @@ func registerDashboard(mux *http.ServeMux, s *Store, o serveOpts) {
 			"agents": nilAsEmpty(agents), "messages": nilAsEmpty(msgs),
 			"nodes": nilAsEmpty(nodes), "spawns": nilAsEmpty(spawns),
 			"channels": nilAsEmpty(channels), "me": me, "guest": guest,
+			"tasks": nilAsEmpty(tasks), "locks": nilAsEmpty(locks),
 			"db_path": path, "api": api, "login": !o.users.empty(), "stale_after": int64(3 * heartbeatEvery / time.Second),
 			"cli_login":        o.cliLogin.available(o, r),
 			"cli_profile_node": profileNode, "cli_profile_users": nilAsEmpty(profileUsers),

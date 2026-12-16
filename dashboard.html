@@ -249,6 +249,20 @@
   .status.working { background: #14331d; color: var(--green); }
   .status.idle    { background: #24242b; color: var(--dim); }
   .status.offline { background: #38161a; color: var(--red); }
+  .status.t-open      { background: #24242b; color: var(--dim); }
+  .status.t-doing     { background: #102c38; color: var(--cyan); }
+  .status.t-done      { background: #14331d; color: var(--green); }
+  .status.t-cancelled { background: #24242b; color: var(--faint); }
+  .status.retracted   { background: #24242b; color: var(--faint); }
+
+  /* ---------- desks: a task board per desk ---------- */
+  .desks { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: .75rem; align-items: start; }
+  .desk { padding: .6rem .8rem; }
+  .desk h3 { margin: 0 0 .45rem; font-size: .9rem; }
+  .desk h3 .sub { color: var(--faint); font-weight: 400; font-size: .78rem; margin-left: .4rem; }
+  .task { display: flex; gap: .5rem; align-items: baseline; padding: .3rem 0; border-top: 1px solid var(--line-soft); font-size: .84rem; }
+  .task .tbody { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .task .tmeta { color: var(--faint); font-size: .74rem; white-space: nowrap; }
   .status.working::before {
     content: ""; display: inline-block; width: .45rem; height: .45rem; border-radius: 999px;
     background: var(--green); margin-right: .4rem; vertical-align: .05rem; animation: beat 1.4s ease-in-out infinite;
@@ -474,6 +488,13 @@
 
       <h2 id="results-title">last results</h2>
       <div class="results" id="results"></div>
+
+      <div class="sechead"><h2>desks</h2></div>
+      <div class="desks" id="desks"></div>
+      <div class="empty" id="desks-empty" style="display:none">no tasks — <code>gary task new --to &lt;agent&gt; --from &lt;me&gt; &lt;text&gt;</code></div>
+
+      <h2 id="locks-title">locks</h2>
+      <div class="chips" id="locks"></div>
 
       <h2>registry</h2>
       <div class="chips" id="agents-all"></div>
@@ -1258,10 +1279,12 @@ function renderAgents() {
   $("spawns-empty").style.display = live.length ? "none" : "block";
   $("spawns-card").style.display = live.length ? "" : "none";
   paint("spawns", live.map(s => {
-    const pending = (state.messages || []).filter(m => m.to === s.agent && m.status === "pending").length;
+    const reg = (state.agents || []).find(a => a.name === s.agent) || {};
+    const pending = reg.pending ?? (state.messages || []).filter(m => m.to === s.agent && m.status === "pending").length;
     const st = agentState(s, nodeUp(s.node));
     return `<tr>
       <td><span class="agentname">${esc(s.agent)}</span>
+        ${reg.desk || reg.role ? `<span class="agentsub">${esc([reg.desk && reg.desk + " desk", reg.role].filter(Boolean).join(" · "))}</span>` : ""}
         <span class="agentsub">${esc(s.node)} · ${esc(s.model || "default model")}</span>
         <span class="agentsub">${esc(s.repo)}</span></td>
       <td class="inline"><span class="status ${st}">${st}</span></td>
@@ -1292,8 +1315,11 @@ function renderAgents() {
     el.onclick = () => resetAgent(el.dataset.reset);
   });
 
+  renderDesks();
+
   paint("agents-all", (state.agents || []).map(a =>
-    `<div class="chip">${esc(a.name)}${a.node ? `<span class="sub">${esc(a.node)}</span>` : ""}
+    `<div class="chip">${esc(a.name)}${a.desk || a.role ? `<span class="sub">${esc([a.desk, a.role].filter(Boolean).join(" · "))}</span>` : ""}${
+      a.pending ? `<span class="badge" title="messages waiting">${a.pending}</span>` : ""}${a.node ? `<span class="sub">${esc(a.node)}</span>` : ""}
       <span class="sub">${ago(a.last_seen)}</span>${admin() && !liveSpawn(a.name) && a.name !== state.me
         ? `<button class="x" data-unreg="${esc(a.name)}" title="Unregister ${esc(a.name)}">✕</button>` : ""}</div>`).join("")
     || `<span class="hint">no agents registered</span>`);
@@ -1433,6 +1459,32 @@ function setTab(name) {
   document.querySelectorAll(".panel").forEach(p => p.classList.toggle("on", p.id === "p-" + name));
   if (name === "rooms") $("compose").focus();
   if (name === "people") loadPeople();
+}
+
+// The task board: one card per desk, open and doing work first, then the last
+// few closed. Locks sit under it: who holds which phone, place or Sober, until when.
+function renderDesks() {
+  const tasks = state.tasks || [];
+  const byDesk = {};
+  for (const t of tasks) (byDesk[t.desk || "unassigned"] ||= []).push(t);
+  const rank = {doing: 0, open: 1, done: 2, cancelled: 3};
+  const desks = Object.keys(byDesk).sort();
+  $("desks-empty").style.display = desks.length ? "none" : "block";
+  paint("desks", desks.map(d => {
+    const all = byDesk[d];
+    const live = all.filter(t => t.status === "open" || t.status === "doing")
+      .sort((a, b) => rank[a.status] - rank[b.status] || a.id - b.id);
+    const closed = all.filter(t => t.status === "done" || t.status === "cancelled").slice(0, 5);
+    const row = t => `<div class="task"><span class="status t-${esc(t.status)}">${esc(t.status)}</span>
+      <span class="tbody" title="${esc(t.result || "")}">#${t.id} ${esc(t.body.split("\n")[0])}</span>
+      <span class="tmeta">${esc(t.from)} → ${esc(t.to)} · ${ago(t.updated_at)}</span></div>`;
+    return `<div class="card desk"><h3>${esc(d)}<span class="sub">${live.length} open</span></h3>
+      ${live.map(row).join("")}${closed.map(row).join("")}</div>`;
+  }).join(""));
+  const locks = state.locks || [];
+  $("locks-title").style.display = locks.length ? "" : "none";
+  paint("locks", locks.map(l => `<div class="chip">🔒 ${esc(l.name)}<span class="sub">${esc(l.holder)}${
+    l.note ? " · " + esc(l.note) : ""} · until ${new Date(l.expires_at * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}</span></div>`).join(""));
 }
 
 function render() {
