@@ -49,6 +49,7 @@ type Backend interface {
 	UpdateSpawn(id int64, status, sessionID string, pid int, errMsg string) error
 	SpawnStatus(id int64) (string, error)
 	SetActivity(id int64, a Activity) error
+	Steps(agent string, limit int) ([]StepEntry, error)
 	ResetSession(agent string) error
 	TakeReset(id int64) (bool, error)
 	StopSpawn(agent string) error

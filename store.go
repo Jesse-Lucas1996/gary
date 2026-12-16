@@ -242,6 +242,10 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("desks schema: %w", err)
 	}
+	if _, err := db.Exec(stepsSchema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("steps schema: %w", err)
+	}
 	if err := migrate(db); err != nil {
 		db.Close()
 		return nil, err
@@ -436,6 +440,7 @@ func (s *Store) Unregister(name string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("agent %q not registered", name)
 	}
+	s.db.Exec(`DELETE FROM steps WHERE agent=?`, name) // its step feed goes with it; best-effort
 	return nil
 }
 
@@ -1095,6 +1100,7 @@ func (s *Store) SetActivity(id int64, a Activity) error {
 	if err != nil {
 		return fmt.Errorf("spawn %d activity: %w", id, err)
 	}
+	s.logStep(id, a) // the dashboard's step feed; best-effort, never fails the report
 	return nil
 }
 

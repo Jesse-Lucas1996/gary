@@ -218,6 +218,16 @@ nobody asked a reply for still reaches the operator. The dashboard reads the age
 of the current step as the health signal: one step running for minutes is what a
 hang looks like, while a long turn made of short steps is just work.
 
+`SetActivity` also appends to a small per-agent **step history** (`steps`, see
+`steps.go`): each new step of a live turn, and a row when a turn ends with the
+first line of its result. Going idle adds nothing and a repeated step is kept
+once. Each agent keeps the newest 50 rows, pruned on every insert, so it needs no
+purge. The dashboard's worker view reads it through `GET /v1/steps?agent=`
+(`Backend.Steps`); guests can't (an agent's steps may come from rooms they can't
+see). The write happens inside `Store.SetActivity`, so a hub and a local file keep
+the same history (invariant 7), and a failed write is logged and never fails the
+report.
+
 Reporting is best-effort. A failed report is logged and costs a dashboard
 update, never the turn, and a node clears stale activity when it starts an agent,
 so a crash mid-turn does not leave a phantom step behind. Streaming steps does
@@ -429,6 +439,17 @@ CREATE TABLE spawns (
     reset_pending   INTEGER NOT NULL DEFAULT 0   -- next turn starts a fresh session
 );
 
+CREATE TABLE steps (                         -- the worker view's live feed (steps.go)
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent    TEXT NOT NULL,
+    spawn_id INTEGER NOT NULL,
+    turn_msg INTEGER NOT NULL DEFAULT 0,
+    kind     TEXT NOT NULL DEFAULT 'step',      -- step | end (a turn finishing)
+    step     TEXT NOT NULL,
+    failed   INTEGER NOT NULL DEFAULT 0,
+    at       INTEGER NOT NULL
+);                                           -- newest 50 per agent, pruned on insert
+
 CREATE INDEX idx_inbox ON messages(to_agent, status, id);
 CREATE INDEX idx_claim ON spawns(node, status, id);
 ```
@@ -477,6 +498,8 @@ node.go        # the runner: claims spawns, supervises claude
 auth.go        # password hashing, session cookies, login rate limit
 usage.go       # Claude subscription usage for the dashboard header
 guest.go       # guest accounts: see and post to only their own channels
+desks.go       # desks: the desk guard, tasks, locks
+steps.go       # step history: the last 50 steps per agent, for the worker view
 dashboard.html # embedded live view
 login.html     # embedded sign-in page
 pwa/           # embedded installable-app files: manifest, service worker, icons
@@ -578,7 +601,8 @@ Test fixtures must never contain a real credential; the repository is public.
 - Multiple hubs / replication. One hub is the single serializer; that is what
   makes invariants 1, 2 and 8 cheap. Federating them is a different tool.
 - Streaming a spawned agent's full intermediate output (text, tool results).
-  Activity streams one line per step, which is what tells working from stuck;
-  a transcript would need somewhere to keep it.
+  Activity streams one line per step, which is what tells working from stuck, and
+  the step history keeps the last 50 of those lines; a transcript would need
+  somewhere much bigger to keep it.
 
 These are noted so they aren't reinvented ad hoc. Do not build them speculatively.

@@ -328,6 +328,7 @@ func registerAPI(mux *http.ServeMux, s *Store, o serveOpts) {
 		return pollUntil(r.Context(), waitFor(in.WaitMS), func() (*Message, error) { return s.Recv(in.Agent) })
 	})
 	registerDesks(mux, s)
+	registerSteps(mux, s)
 	handle(mux, "/v1/recent", func(r *http.Request) (any, error) {
 		return nonNil(s.Recent(intParam(r, "limit", 200)))
 	})
