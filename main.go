@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -36,10 +37,15 @@ const usage = `gary — mailbox/queue for AI agents, across repos and machines
 
 Messaging:
   gary register <name> [--description <text>]   add/update an agent
+      --owner <desk> --role <role>              whose it is (jesse|nick|shared|...) and its job
+                                                (orchestrator|worker|art|tester|ops)
   gary unregister <name>                        remove an agent and its queue
-  gary list                                     list registered agents
+  gary list                                     list agents: desk, role, queue depth
   gary send <to> --from <me> [message]          enqueue a message (body from arg or stdin)
       --expect-reply                            ...and have their result sent back to you
+      --urgent                                  ...ahead of their normal mail
+      --replaces <id>                           ...retracting your pending message <id>
+  gary retract <id> --from <me>                 cancel your message before it is read
   gary inbox <name>                             peek pending messages (no dequeue)
   gary recv <name>                              dequeue oldest pending, auto-ack
   gary watch <name> [--interval 1s]             block, printing messages as they arrive
@@ -56,6 +62,15 @@ Channels (one message, every member):
   gary channel leave <name> --agent <a>         take an agent off a channel
   gary channels                                 list channels and their members
   gary post <channel> --from <me> [message]     fan out to every member but you
+
+Desks (tasks and shared resources):
+  gary task new --to <a> --from <me> [--desk <d>] <text>   record a task and message it to <a>
+  gary task status <id> open|doing|done|cancelled --from <me> [--result <text>]
+  gary task list [--desk <d>] [--to <a>] [--open]          the board
+  gary task show <id>                                      one task
+  gary lock <name> --by <me> [--ttl 2h] [--note <text>]    claim a phone, the DEV place, Sober...
+  gary unlock <name> --by <me> [--force]                   free it (--force: operator only)
+  gary locks                                               who holds what, until when
 
 Cross-machine:
   gary serve [--addr 127.0.0.1:4777]            run the hub: owns the DB, serves the API
@@ -107,11 +122,16 @@ func run(args []string) error {
 	switch cmd {
 	case "register":
 		desc := fs.String("description", "", "agent description")
-		name, err := parse1(fs, rest, "register <name>")
+		owner := fs.String("owner", "", "desk the agent belongs to (jesse, nick, shared, ...)")
+		fs.StringVar(owner, "desk", "", "same as --owner")
+		role := fs.String("role", "", "orchestrator|worker|art|tester|ops")
+		name, err := parse1(fs, rest, "register <name> [--description <text>] [--owner <desk>] [--role <role>]")
 		if err != nil {
 			return err
 		}
-		return c.with(func(b Backend) error { return b.RegisterOn(name, *desc, "") })
+		return c.with(func(b Backend) error {
+			return b.RegisterAgent(AgentSpec{Name: name, Description: *desc, Desk: *owner, Role: *role})
+		})
 
 	case "unregister":
 		name, err := parse1(fs, rest, "unregister <name>")
@@ -133,9 +153,10 @@ func run(args []string) error {
 				return writeJSON(agents)
 			}
 			tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(tw, "NAME\tNODE\tLAST SEEN\tDESCRIPTION")
+			fmt.Fprintln(tw, "NAME\tDESK\tROLE\tQUEUED\tNODE\tLAST SEEN\tDESCRIPTION")
 			for _, a := range agents {
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", a.Name, dash(a.Node), ago(a.LastSeen), a.Description)
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%s\n", a.Name, dash(a.Desk), dash(a.Role), a.Pending,
+					dash(a.Node), ago(a.LastSeen), a.Description)
 			}
 			return tw.Flush()
 		})
@@ -144,13 +165,15 @@ func run(args []string) error {
 		from := fs.String("from", "", "sending agent (required)")
 		expectReply := fs.Bool("expect-reply", false,
 			"have the recipient's result sent back to you as a new message")
+		urgent := fs.Bool("urgent", false, "deliver ahead of the recipient's normal mail")
+		replaces := fs.Int64("replaces", 0, "id of your pending message this one replaces")
 		var attach multiFlag
 		fs.Var(&attach, "attach", "picture to attach (PNG/JPEG/GIF/WebP); repeatable")
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
 		if fs.NArg() < 1 {
-			return fmt.Errorf("usage: gary send <to> --from <me> [--expect-reply] [--attach <picture>] [message]")
+			return fmt.Errorf("usage: gary send <to> --from <me> [--expect-reply] [--urgent] [--replaces <id>] [--attach <picture>] [message]")
 		}
 		if *from == "" {
 			return fmt.Errorf("--from is required")
@@ -169,15 +192,126 @@ func run(args []string) error {
 			if err != nil {
 				return err
 			}
-			id, err := bk.Send(*from, to, body, *expectReply)
+			id, err := bk.SendMsg(Outgoing{From: *from, To: to, Body: body, ExpectsReply: *expectReply,
+				Urgent: *urgent, Replaces: *replaces})
 			if err != nil {
 				return err
 			}
 			if jsonOut {
 				return writeJSON(map[string]int64{"id": id})
 			}
-			fmt.Printf("sent #%d to %s\n", id, to)
+			if *replaces != 0 {
+				fmt.Printf("sent #%d to %s, replacing #%d\n", id, to, *replaces)
+			} else {
+				fmt.Printf("sent #%d to %s\n", id, to)
+			}
 			return nil
+		})
+
+	case "retract":
+		from := fs.String("from", "", "you, the sender (required)")
+		arg, err := parse1(fs, rest, "retract <message-id> --from <me>")
+		if err != nil {
+			return err
+		}
+		id, err := parseID(arg)
+		if err != nil {
+			return err
+		}
+		if *from == "" {
+			return fmt.Errorf("--from is required")
+		}
+		return c.with(func(b Backend) error {
+			if err := b.Retract(id, *from); err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(map[string]any{"id": id, "status": "retracted"})
+			}
+			fmt.Printf("retracted #%d\n", id)
+			return nil
+		})
+
+	case "task":
+		var o taskOpts
+		fs.StringVar(&o.to, "to", "", "assignee (task new; filter for task list)")
+		fs.StringVar(&o.from, "from", "", "you (task new, task status)")
+		fs.StringVar(&o.desk, "desk", "", "desk (task new; filter for task list)")
+		fs.StringVar(&o.result, "result", "", "what came of it (task status)")
+		fs.BoolVar(&o.open, "open", false, "only open or doing tasks (task list)")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		o.json = jsonOut
+		return taskCmd(c, fs.Args(), o)
+
+	case "lock":
+		by := fs.String("by", "", "agent taking the lock (required)")
+		ttl := fs.Duration("ttl", defaultLockTTL, "how long until it frees itself")
+		note := fs.String("note", "", "what you are using it for")
+		name, err := parse1(fs, rest, "lock <name> --by <me> [--ttl 2h] [--note <text>]")
+		if err != nil {
+			return err
+		}
+		if *by == "" {
+			return fmt.Errorf("--by is required")
+		}
+		return c.with(func(b Backend) error {
+			l, err := b.AcquireLock(name, *by, *ttl, *note)
+			if err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(l)
+			}
+			fmt.Printf("%s locked by %s until %s\n", l.Name, l.Holder, time.Unix(l.ExpiresAt, 0).Format("15:04 MST"))
+			return nil
+		})
+
+	case "unlock":
+		by := fs.String("by", "", "the holder (required unless --force)")
+		force := fs.Bool("force", false, "free it whoever holds it (operator only)")
+		name, err := parse1(fs, rest, "unlock <name> --by <me> [--force]")
+		if err != nil {
+			return err
+		}
+		if *by == "" && !*force {
+			return fmt.Errorf("--by is required")
+		}
+		return c.with(func(b Backend) error {
+			if err := b.ReleaseLock(name, *by, *force); err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(map[string]any{"name": name, "released": true})
+			}
+			fmt.Printf("%s is free\n", name)
+			return nil
+		})
+
+	case "locks":
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		return c.with(func(b Backend) error {
+			locks, err := b.Locks()
+			if err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(nilAsEmpty(locks))
+			}
+			if len(locks) == 0 {
+				fmt.Println("(nothing locked)")
+				return nil
+			}
+			tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+			fmt.Fprintln(tw, "LOCK\tHOLDER\tSINCE\tEXPIRES\tNOTE")
+			for _, l := range locks {
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", l.Name, l.Holder, ago(l.AcquiredAt),
+					"in "+time.Until(time.Unix(l.ExpiresAt, 0)).Round(time.Minute).String(), oneline(l.Note))
+			}
+			return tw.Flush()
 		})
 
 	case "inbox":
@@ -200,7 +334,11 @@ func run(args []string) error {
 			tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 			fmt.Fprintln(tw, "ID\tFROM\tWHEN\tBODY")
 			for _, m := range msgs {
-				fmt.Fprintf(tw, "%d\t%s\t%s\t%s\n", m.ID, m.From, ago(m.CreatedAt), oneline(m.Body))
+				body := oneline(m.Body)
+				if m.Urgent {
+					body = "[urgent] " + body
+				}
+				fmt.Fprintf(tw, "%d\t%s\t%s\t%s\n", m.ID, m.From, ago(m.CreatedAt), body)
 			}
 			return tw.Flush()
 		})
@@ -614,6 +752,123 @@ func channelCmd(c conn, args []string, desc, agent string) error {
 	}
 }
 
+type taskOpts struct {
+	to, from, desk, result string
+	open, json             bool
+}
+
+// taskCmd is `gary task new|status|list|show`; like channelCmd it takes the
+// positionals left after the shared flag set has parsed.
+func taskCmd(c conn, args []string, o taskOpts) error {
+	const use = "usage: gary task new --to <a> --from <me> [--desk <d>] <text> | " +
+		"gary task status <id> open|doing|done|cancelled --from <me> [--result <text>] | " +
+		"gary task list [--desk <d>] [--to <a>] [--open] | gary task show <id>"
+	if len(args) == 0 {
+		return fmt.Errorf("%s", use)
+	}
+	show := func(t Task) error {
+		if o.json {
+			return writeJSON(t)
+		}
+		fmt.Printf("task #%d [%s] desk %s, %s -> %s, updated %s\n\n%s\n", t.ID, t.Status, dash(t.Desk),
+			t.From, t.To, ago(t.UpdatedAt), t.Body)
+		if t.Result != "" {
+			fmt.Printf("\nresult:\n%s\n", t.Result)
+		}
+		return nil
+	}
+	switch args[0] {
+	case "new":
+		body := strings.Join(args[1:], " ")
+		if body == "" {
+			b, err := io.ReadAll(os.Stdin)
+			if err != nil {
+				return err
+			}
+			body = string(b)
+		}
+		if o.to == "" || o.from == "" {
+			return fmt.Errorf("usage: gary task new --to <agent> --from <me> [--desk <d>] <text>")
+		}
+		return c.with(func(b Backend) error {
+			t, err := b.NewTask(TaskSpec{From: o.from, To: o.to, Desk: o.desk, Body: body})
+			if err != nil {
+				return err
+			}
+			if o.json {
+				return writeJSON(t)
+			}
+			fmt.Printf("task #%d for %s (desk %s), sent as message #%d\n", t.ID, t.To, dash(t.Desk), t.MessageID)
+			return nil
+		})
+	case "status":
+		if len(args) != 3 || o.from == "" {
+			return fmt.Errorf("usage: gary task status <id> open|doing|done|cancelled --from <me> [--result <text>]")
+		}
+		id, err := parseID(args[1])
+		if err != nil {
+			return err
+		}
+		return c.with(func(b Backend) error {
+			t, err := b.SetTaskStatus(id, args[2], o.result, o.from)
+			if err != nil {
+				return err
+			}
+			if o.json {
+				return writeJSON(t)
+			}
+			fmt.Printf("task #%d is %s\n", t.ID, t.Status)
+			return nil
+		})
+	case "show":
+		if len(args) != 2 {
+			return fmt.Errorf("usage: gary task show <id>")
+		}
+		id, err := parseID(args[1])
+		if err != nil {
+			return err
+		}
+		return c.with(func(b Backend) error {
+			t, err := b.GetTask(id)
+			if err != nil {
+				return err
+			}
+			return show(t)
+		})
+	case "list":
+		return c.with(func(b Backend) error {
+			tasks, err := b.Tasks(TaskFilter{Desk: o.desk, To: o.to, Open: o.open})
+			if err != nil {
+				return err
+			}
+			if o.json {
+				return writeJSON(nilAsEmpty(tasks))
+			}
+			if len(tasks) == 0 {
+				fmt.Println("(no tasks)")
+				return nil
+			}
+			tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+			fmt.Fprintln(tw, "ID\tDESK\tSTATUS\tFROM\tTO\tUPDATED\tTASK")
+			for _, t := range tasks {
+				fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\n", t.ID, dash(t.Desk), t.Status, t.From, t.To,
+					ago(t.UpdatedAt), oneline(t.Body))
+			}
+			return tw.Flush()
+		})
+	default:
+		return fmt.Errorf("unknown task command %q\n\n%s", args[0], use)
+	}
+}
+
+func parseID(s string) (int64, error) {
+	id, err := strconv.ParseInt(strings.TrimPrefix(s, "#"), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, fmt.Errorf("bad id %q", s)
+	}
+	return id, nil
+}
+
 func userCmd(args []string) error {
 	users, err := openUsers()
 	if err != nil {
@@ -710,6 +965,7 @@ func signalContext() (context.Context, context.CancelFunc) {
 func reorder(args []string) []string {
 	boolFlags := map[string]bool{
 		"json": true, "insecure": true, "force": true, "yolo": true, "expect-reply": true,
+		"urgent": true, "open": true,
 	}
 	var flags, pos []string
 	for i := 0; i < len(args); i++ {

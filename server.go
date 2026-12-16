@@ -47,6 +47,9 @@ func hubHandler(s *Store, o serveOpts) http.Handler {
 	if o.users == nil {
 		o.users = &userStore{users: map[string]credential{}}
 	}
+	if s.isPerson == nil {
+		s.isPerson = o.users.exists // dashboard accounts are people; the desk guard never blocks them
+	}
 	mux := http.NewServeMux()
 	if o.api {
 		registerAPI(mux, s, o)
@@ -269,11 +272,11 @@ func tokenOK(want, got string) bool {
 func registerAPI(mux *http.ServeMux, s *Store, o serveOpts) {
 	registerFiles(mux, s)
 	handle(mux, "/v1/register", func(r *http.Request) (any, error) {
-		var in struct{ Name, Description, Node string }
+		var in AgentSpec
 		if err := decode(r, &in); err != nil {
 			return nil, err
 		}
-		return ok{}, s.RegisterOn(in.Name, in.Description, in.Node)
+		return ok{}, s.RegisterAgent(in)
 	})
 	handle(mux, "/v1/unregister", func(r *http.Request) (any, error) {
 		var in struct{ Name string }
@@ -287,18 +290,25 @@ func registerAPI(mux *http.ServeMux, s *Store, o serveOpts) {
 	})
 
 	handle(mux, "/v1/send", func(r *http.Request) (any, error) {
-		var in struct {
-			From, To, Body string
-			ExpectsReply   bool `json:"expects_reply"`
-		}
+		var in Outgoing
 		if err := decode(r, &in); err != nil {
 			return nil, err
 		}
-		id, err := s.Send(in.From, in.To, in.Body, in.ExpectsReply)
+		id, err := s.SendMsg(in)
 		if err != nil {
 			return nil, err
 		}
 		return map[string]int64{"id": id}, nil
+	})
+	handle(mux, "/v1/retract", func(r *http.Request) (any, error) {
+		var in struct {
+			ID   int64  `json:"id"`
+			From string `json:"from"`
+		}
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		return ok{}, s.Retract(in.ID, in.From)
 	})
 	handle(mux, "/v1/inbox", func(r *http.Request) (any, error) {
 		return nonNil(s.Inbox(r.URL.Query().Get("agent")))
@@ -307,12 +317,17 @@ func registerAPI(mux *http.ServeMux, s *Store, o serveOpts) {
 		var in struct {
 			Agent  string `json:"agent"`
 			WaitMS int64  `json:"wait_ms"`
+			Max    int    `json:"max"` // >0: a node asking for a batch, answered with an array
 		}
 		if err := decode(r, &in); err != nil {
 			return nil, err
 		}
+		if in.Max > 0 {
+			return nonNil(s.RecvBatchWait(r.Context(), in.Agent, waitFor(in.WaitMS), in.Max))
+		}
 		return pollUntil(r.Context(), waitFor(in.WaitMS), func() (*Message, error) { return s.Recv(in.Agent) })
 	})
+	registerDesks(mux, s)
 	handle(mux, "/v1/recent", func(r *http.Request) (any, error) {
 		return nonNil(s.Recent(intParam(r, "limit", 200)))
 	})
@@ -734,6 +749,8 @@ func statusFor(err error) int {
 		return http.StatusUnauthorized
 	case errors.Is(err, ErrNotFound):
 		return http.StatusNotFound
+	case errors.Is(err, ErrConflict):
+		return http.StatusConflict
 	case errors.Is(err, context.Canceled):
 		return 499
 	default:
@@ -750,6 +767,10 @@ func writeErr(w http.ResponseWriter, status int, err error) {
 		code = "unregistered"
 	case errors.Is(err, ErrUnauthorized):
 		code = "unauthorized"
+	case errors.Is(err, ErrConflict):
+		code = "conflict"
+	case errors.Is(err, ErrNotFound):
+		code = "not_found"
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)

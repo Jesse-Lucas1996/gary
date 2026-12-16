@@ -52,11 +52,11 @@ func guestGate(s *Store, o serveOpts, next http.Handler) http.Handler {
 			r.Body = io.NopCloser(bytes.NewReader(body))
 			// Same field names and decoding rules as the handlers, so the gate and
 			// the handler can't read the body differently.
-			var in struct{ Name, Node, From, Channel string }
+			var in struct{ Name, Node, Desk, Role, From, Channel string }
 			json.Unmarshal(body, &in)
 			var allowed bool
 			if r.URL.Path == "/v1/register" {
-				allowed = in.Name == user && in.Node == ""
+				allowed = in.Name == user && in.Node == "" && in.Desk == "" && in.Role == ""
 			} else {
 				chans, err := guestChannels(s, user)
 				allowed = err == nil && in.From == user && chans[in.Channel]

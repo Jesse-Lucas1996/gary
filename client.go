@@ -43,6 +43,10 @@ func (e errResponse) toError() error {
 		return fmt.Errorf("%w: %s", ErrUnregistered, strings.TrimPrefix(e.Error, ErrUnregistered.Error()+": "))
 	case "unauthorized":
 		return fmt.Errorf("%w: %s", ErrUnauthorized, e.Error)
+	case "conflict":
+		return fmt.Errorf("%w: %s", ErrConflict, strings.TrimPrefix(e.Error, ErrConflict.Error()+": "))
+	case "not_found":
+		return fmt.Errorf("%w: %s", ErrNotFound, strings.TrimPrefix(e.Error, ErrNotFound.Error()+": "))
 	default:
 		return errors.New(e.Error)
 	}
@@ -107,8 +111,11 @@ func (c *Client) getJSON(method, path string, in, out any, timeout time.Duration
 }
 
 func (c *Client) RegisterOn(name, desc, node string) error {
-	return c.getJSON("POST", "/v1/register",
-		map[string]string{"name": name, "description": desc, "node": node}, nil, reqTimeout)
+	return c.RegisterAgent(AgentSpec{Name: name, Description: desc, Node: node})
+}
+
+func (c *Client) RegisterAgent(a AgentSpec) error {
+	return c.getJSON("POST", "/v1/register", a, nil, reqTimeout)
 }
 
 func (c *Client) Unregister(name string) error {
@@ -121,17 +128,66 @@ func (c *Client) List() ([]Agent, error) {
 }
 
 func (c *Client) Send(from, to, body string, expectsReply bool) (int64, error) {
+	return c.SendMsg(Outgoing{From: from, To: to, Body: body, ExpectsReply: expectsReply})
+}
+
+func (c *Client) SendMsg(o Outgoing) (int64, error) {
 	var out struct {
 		ID int64 `json:"id"`
 	}
-	in := struct {
-		From         string `json:"from"`
-		To           string `json:"to"`
-		Body         string `json:"body"`
-		ExpectsReply bool   `json:"expects_reply"`
-	}{from, to, body, expectsReply}
-	err := c.getJSON("POST", "/v1/send", in, &out, reqTimeout)
+	err := c.getJSON("POST", "/v1/send", o, &out, reqTimeout)
 	return out.ID, err
+}
+
+func (c *Client) Retract(id int64, from string) error {
+	return c.getJSON("POST", "/v1/retract", map[string]any{"id": id, "from": from}, nil, reqTimeout)
+}
+
+func (c *Client) NewTask(spec TaskSpec) (Task, error) {
+	var t Task
+	return t, c.getJSON("POST", "/v1/tasks/new", spec, &t, reqTimeout)
+}
+
+func (c *Client) SetTaskStatus(id int64, status, result, from string) (Task, error) {
+	var t Task
+	return t, c.getJSON("POST", "/v1/tasks/status",
+		map[string]any{"id": id, "status": status, "result": result, "from": from}, &t, reqTimeout)
+}
+
+func (c *Client) GetTask(id int64) (Task, error) {
+	var t Task
+	return t, c.getJSON("GET", "/v1/tasks/get?id="+strconv.FormatInt(id, 10), nil, &t, reqTimeout)
+}
+
+func (c *Client) Tasks(f TaskFilter) ([]Task, error) {
+	q := url.Values{}
+	if f.Desk != "" {
+		q.Set("desk", f.Desk)
+	}
+	if f.To != "" {
+		q.Set("to", f.To)
+	}
+	if f.Open {
+		q.Set("open", "1")
+	}
+	var out []Task
+	return out, c.getJSON("GET", "/v1/tasks?"+q.Encode(), nil, &out, reqTimeout)
+}
+
+func (c *Client) AcquireLock(name, by string, ttl time.Duration, note string) (Lock, error) {
+	var l Lock
+	return l, c.getJSON("POST", "/v1/locks/acquire",
+		map[string]any{"name": name, "by": by, "ttl_secs": int64(ttl / time.Second), "note": note}, &l, reqTimeout)
+}
+
+func (c *Client) ReleaseLock(name, by string, force bool) error {
+	return c.getJSON("POST", "/v1/locks/release",
+		map[string]any{"name": name, "by": by, "force": force}, nil, reqTimeout)
+}
+
+func (c *Client) Locks() ([]Lock, error) {
+	var out []Lock
+	return out, c.getJSON("GET", "/v1/locks", nil, &out, reqTimeout)
 }
 
 func (c *Client) CreateChannel(name, desc string) error {
@@ -190,6 +246,29 @@ func (c *Client) RecvWait(ctx context.Context, name string, d time.Duration) (*M
 		return nil, err
 	}
 	return decodeNullable[Message](raw)
+}
+
+// RecvBatchWait asks /v1/recv for up to max messages. A hub that knows
+// batching answers with an array; an older one ignores max and answers with one
+// message, which is a batch of one. Either way the node gets what it can run.
+func (c *Client) RecvBatchWait(ctx context.Context, name string, d time.Duration, max int) ([]Message, error) {
+	raw, err := c.doCtx(ctx, "POST", "/v1/recv",
+		map[string]any{"agent": name, "wait_ms": d.Milliseconds(), "max": max}, d+reqTimeout)
+	if err != nil {
+		return nil, err
+	}
+	if t := bytes.TrimSpace(raw); len(t) > 0 && t[0] == '[' {
+		var ms []Message
+		if err := json.Unmarshal(t, &ms); err != nil {
+			return nil, err
+		}
+		return ms, nil
+	}
+	m, err := decodeNullable[Message](raw)
+	if err != nil || m == nil {
+		return nil, err
+	}
+	return []Message{*m}, nil
 }
 
 func (c *Client) Recent(limit int) ([]Message, error) {

@@ -15,14 +15,33 @@ import (
 )
 
 // Store is the whole persistence layer: one SQLite file, plain functions.
-type Store struct{ db *sql.DB }
+// isPerson, when set, names the dashboard accounts (people, not agents), which
+// the desk guard never blocks. The hub and the local CLI both set it from the
+// same users file, so the guard reads the same either way (invariant 7).
+type Store struct {
+	db       *sql.DB
+	isPerson func(name string) bool
+}
 
 type Agent struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Node        string `json:"node"`
+	Desk        string `json:"desk,omitempty"` // whose agent it is: jesse, nick, shared; '' = unowned
+	Role        string `json:"role,omitempty"` // orchestrator|worker|art|tester|ops
+	Pending     int    `json:"pending"`        // queue depth: messages waiting in its inbox
 	CreatedAt   int64  `json:"created_at"`
 	LastSeen    int64  `json:"last_seen"`
+}
+
+// AgentSpec is a registration. Empty Node, Desk and Role keep what the agent
+// already has (invariant 5); Description is replaced, as it always was.
+type AgentSpec struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Node        string `json:"node,omitempty"`
+	Desk        string `json:"desk,omitempty"`
+	Role        string `json:"role,omitempty"`
 }
 
 type Node struct {
@@ -94,15 +113,27 @@ type Message struct {
 	Body         string `json:"body"`
 	Channel      string `json:"channel,omitempty"`
 	ExpectsReply bool   `json:"expects_reply,omitempty"`
+	Urgent       bool   `json:"urgent,omitempty"`
 	Status       string `json:"status"`
 	CreatedAt    int64  `json:"created_at"`
 	AckedAt      *int64 `json:"acked_at,omitempty"`
+}
+
+// Outgoing is a send with every option. Send is the common case of it.
+type Outgoing struct {
+	From         string `json:"from"`
+	To           string `json:"to"`
+	Body         string `json:"body"`
+	ExpectsReply bool   `json:"expects_reply"`
+	Urgent       bool   `json:"urgent,omitempty"`   // dequeued before normal mail
+	Replaces     int64  `json:"replaces,omitempty"` // your pending message to retract in the same transaction
 }
 
 var (
 	ErrGuard        = errors.New("message rejected by send guard")
 	ErrUnregistered = errors.New("agent not registered")
 	ErrUnauthorized = errors.New("unauthorized")
+	ErrConflict     = errors.New("conflict")
 )
 
 const schema = `
@@ -119,6 +150,7 @@ CREATE TABLE IF NOT EXISTS messages (
     body          TEXT NOT NULL,
     channel       TEXT NOT NULL DEFAULT '',
     expects_reply INTEGER NOT NULL DEFAULT 0,
+    urgent        INTEGER NOT NULL DEFAULT 0,
     status        TEXT NOT NULL DEFAULT 'pending',
     created_at    INTEGER NOT NULL,
     acked_at      INTEGER
@@ -206,6 +238,10 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec(filesSchema); err != nil {
 		return nil, fmt.Errorf("files schema: %w", err)
 	}
+	if _, err := db.Exec(desksSchema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("desks schema: %w", err)
+	}
 	if err := migrate(db); err != nil {
 		db.Close()
 		return nil, err
@@ -217,11 +253,20 @@ func migrate(db *sql.DB) error {
 	if err := ensureColumn(db, "agents", "node", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
+	if err := ensureColumn(db, "agents", "desk", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := ensureColumn(db, "agents", "role", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
 	// Before dropSenderFK, so its rebuild can copy the columns across.
 	if err := ensureColumn(db, "messages", "channel", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
 	if err := ensureColumn(db, "messages", "expects_reply", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if err := ensureColumn(db, "messages", "urgent", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 	if err := ensureColumn(db, "spawns", "runtime", "TEXT NOT NULL DEFAULT 'claude'"); err != nil {
@@ -258,6 +303,7 @@ const messagesTable = `(
     body          TEXT NOT NULL,
     channel       TEXT NOT NULL DEFAULT '',
     expects_reply INTEGER NOT NULL DEFAULT 0,
+    urgent        INTEGER NOT NULL DEFAULT 0,
     status        TEXT NOT NULL DEFAULT 'pending',
     created_at    INTEGER NOT NULL,
     acked_at      INTEGER
@@ -286,8 +332,8 @@ func dropSenderFK(db *sql.DB) error {
 	defer tx.Rollback()
 	for _, stmt := range []string{
 		`CREATE TABLE messages_new ` + messagesTable,
-		`INSERT INTO messages_new(id, from_agent, to_agent, body, channel, expects_reply, status, created_at, acked_at)
-		 SELECT id, from_agent, to_agent, body, channel, expects_reply, status, created_at, acked_at FROM messages`,
+		`INSERT INTO messages_new(id, from_agent, to_agent, body, channel, expects_reply, urgent, status, created_at, acked_at)
+		 SELECT id, from_agent, to_agent, body, channel, expects_reply, urgent, status, created_at, acked_at FROM messages`,
 		`DROP TABLE messages`,
 		`ALTER TABLE messages_new RENAME TO messages`,
 		`CREATE INDEX IF NOT EXISTS idx_inbox ON messages(to_agent, status, id)`,
@@ -347,19 +393,36 @@ func (s *Store) Close() error { return s.db.Close() }
 func (s *Store) Register(name, desc string) error { return s.RegisterOn(name, desc, "") }
 
 func (s *Store) RegisterOn(name, desc, node string) error {
-	if strings.TrimSpace(name) == "" {
+	return s.RegisterAgent(AgentSpec{Name: name, Description: desc, Node: node})
+}
+
+// Roles an agent can have on its desk. Free text would drift ("orch", "lead");
+// the dashboard and an orchestrator's prompt both read these.
+var agentRoles = map[string]bool{"orchestrator": true, "worker": true, "art": true, "tester": true, "ops": true}
+
+// RegisterAgent is the full upsert. Node, desk and role are sticky: an empty one
+// keeps what is stored, so a node re-registering an agent it runs, or a plain
+// `gary register`, never strips its owner (invariant 5).
+func (s *Store) RegisterAgent(a AgentSpec) error {
+	if strings.TrimSpace(a.Name) == "" {
 		return fmt.Errorf("agent name required")
+	}
+	a.Desk, a.Role = strings.TrimSpace(a.Desk), strings.TrimSpace(a.Role)
+	if a.Role != "" && !agentRoles[a.Role] {
+		return fmt.Errorf("unknown role %q (want orchestrator, worker, art, tester or ops)", a.Role)
 	}
 	now := time.Now().Unix()
 	_, err := s.db.Exec(`
-		INSERT INTO agents(name, description, node, created_at, last_seen) VALUES(?,?,?,?,?)
+		INSERT INTO agents(name, description, node, desk, role, created_at, last_seen) VALUES(?,?,?,?,?,?,?)
 		ON CONFLICT(name) DO UPDATE SET
 			description=excluded.description,
 			node=CASE WHEN excluded.node!='' THEN excluded.node ELSE agents.node END,
+			desk=CASE WHEN excluded.desk!='' THEN excluded.desk ELSE agents.desk END,
+			role=CASE WHEN excluded.role!='' THEN excluded.role ELSE agents.role END,
 			last_seen=excluded.last_seen`,
-		name, desc, node, now, now)
+		a.Name, a.Description, a.Node, a.Desk, a.Role, now, now)
 	if err != nil {
-		return fmt.Errorf("register %q: %w", name, err)
+		return fmt.Errorf("register %q: %w", a.Name, err)
 	}
 	return nil
 }
@@ -377,7 +440,11 @@ func (s *Store) Unregister(name string) error {
 }
 
 func (s *Store) List() ([]Agent, error) {
-	rows, err := s.db.Query(`SELECT name, description, node, created_at, last_seen FROM agents ORDER BY name`)
+	rows, err := s.db.Query(`
+		SELECT name, description, node, desk, role,
+		       (SELECT COUNT(1) FROM messages m WHERE m.to_agent=agents.name AND m.status='pending'),
+		       created_at, last_seen
+		FROM agents ORDER BY name`)
 	if err != nil {
 		return nil, fmt.Errorf("list: %w", err)
 	}
@@ -385,7 +452,7 @@ func (s *Store) List() ([]Agent, error) {
 	var out []Agent
 	for rows.Next() {
 		var a Agent
-		if err := rows.Scan(&a.Name, &a.Description, &a.Node, &a.CreatedAt, &a.LastSeen); err != nil {
+		if err := rows.Scan(&a.Name, &a.Description, &a.Node, &a.Desk, &a.Role, &a.Pending, &a.CreatedAt, &a.LastSeen); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -399,12 +466,16 @@ func (s *Store) exists(name string) (bool, error) {
 	return n > 0, err
 }
 
-const msgCols = `id, from_agent, to_agent, body, channel, expects_reply, status, created_at, acked_at`
+const msgCols = `id, from_agent, to_agent, body, channel, expects_reply, urgent, status, created_at, acked_at`
+
+// queueOrder is the order mail leaves a mailbox: urgent first, FIFO within each
+// priority (invariant 1).
+const queueOrder = `ORDER BY urgent DESC, id`
 
 type scanner interface{ Scan(...any) error }
 
 func scanMessage(sc scanner, m *Message) error {
-	return sc.Scan(&m.ID, &m.From, &m.To, &m.Body, &m.Channel, &m.ExpectsReply,
+	return sc.Scan(&m.ID, &m.From, &m.To, &m.Body, &m.Channel, &m.ExpectsReply, &m.Urgent,
 		&m.Status, &m.CreatedAt, &m.AckedAt)
 }
 
@@ -412,33 +483,87 @@ func scanMessage(sc scanner, m *Message) error {
 // expectsReply asks for the recipient's turn result back; without it the turn
 // ends at the recipient and produces no further message (invariant 10).
 func (s *Store) Send(from, to, body string, expectsReply bool) (int64, error) {
-	if err := checkGuard(body); err != nil {
+	return s.SendMsg(Outgoing{From: from, To: to, Body: body, ExpectsReply: expectsReply})
+}
+
+// SendMsg is Send with every option: urgency, and replacing one of your own
+// still-pending messages in the same transaction, so the recipient sees either
+// the old message or the new one and never both or neither.
+func (s *Store) SendMsg(o Outgoing) (int64, error) {
+	if err := checkGuard(o.Body); err != nil {
 		return 0, err
 	}
-	if ok, err := s.exists(from); err != nil {
+	tx, err := s.db.Begin()
+	if err != nil {
 		return 0, err
-	} else if !ok {
-		return 0, fmt.Errorf("%w: sender %q", ErrUnregistered, from)
 	}
-	if ok, err := s.exists(to); err != nil {
+	defer tx.Rollback()
+	if err := checkDesks(tx, o.From, o.To, s.isPerson); err != nil {
 		return 0, err
-	} else if !ok {
-		return 0, fmt.Errorf("%w: recipient %q", ErrUnregistered, to)
 	}
-	res, err := s.db.Exec(
-		`INSERT INTO messages(from_agent, to_agent, body, expects_reply, created_at) VALUES(?,?,?,?,?)`,
-		from, to, body, expectsReply, time.Now().Unix())
+	if o.Replaces != 0 {
+		if err := retract(tx, o.Replaces, o.From); err != nil {
+			return 0, err
+		}
+	}
+	id, err := insertMessage(tx, o)
+	if err != nil {
+		return 0, err
+	}
+	return id, tx.Commit()
+}
+
+func insertMessage(tx *sql.Tx, o Outgoing) (int64, error) {
+	res, err := tx.Exec(
+		`INSERT INTO messages(from_agent, to_agent, body, expects_reply, urgent, created_at) VALUES(?,?,?,?,?,?)`,
+		o.From, o.To, o.Body, o.ExpectsReply, o.Urgent, time.Now().Unix())
 	if err != nil {
 		return 0, fmt.Errorf("send: %w", err)
 	}
 	return res.LastInsertId()
 }
 
+// Retract cancels a message you sent that nobody has received yet. It becomes
+// `retracted` and is never delivered. Only the sender can retract, and only
+// while it is still pending: once received, it has been read.
+func (s *Store) Retract(id int64, from string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := retract(tx, id, from); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func retract(tx *sql.Tx, id int64, from string) error {
+	var sender, status string
+	err := tx.QueryRow(`SELECT from_agent, status FROM messages WHERE id=?`, id).Scan(&sender, &status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%w: message #%d", ErrNotFound, id)
+	}
+	if err != nil {
+		return fmt.Errorf("retract #%d: %w", id, err)
+	}
+	if sender != from {
+		return fmt.Errorf("%w: message #%d is from %s, not %s; only its sender can retract it", ErrConflict, id, sender, from)
+	}
+	if status != "pending" {
+		return fmt.Errorf("%w: message #%d is already %s, too late to retract", ErrConflict, id, status)
+	}
+	if _, err := tx.Exec(`UPDATE messages SET status='retracted' WHERE id=?`, id); err != nil {
+		return fmt.Errorf("retract #%d: %w", id, err)
+	}
+	return nil
+}
+
 // Inbox returns pending messages for name, FIFO, without consuming them.
 func (s *Store) Inbox(name string) ([]Message, error) {
 	rows, err := s.db.Query(`
 		SELECT `+msgCols+`
-		FROM messages WHERE to_agent=? AND status='pending' ORDER BY id`, name)
+		FROM messages WHERE to_agent=? AND status='pending' `+queueOrder, name)
 	if err != nil {
 		return nil, fmt.Errorf("inbox: %w", err)
 	}
@@ -475,40 +600,97 @@ func (s *Store) Recent(limit int) ([]Message, error) {
 	return out, rows.Err()
 }
 
-// Recv atomically dequeues the oldest pending message and marks it acked.
-// Returns (nil, nil) when the queue is empty.
+// Recv atomically dequeues the next pending message (urgent first, then oldest)
+// and marks it acked. Returns (nil, nil) when the queue is empty.
 func (s *Store) Recv(name string) (*Message, error) {
+	ms, err := s.RecvBatch(name, 1)
+	if err != nil || len(ms) == 0 {
+		return nil, err
+	}
+	return &ms[0], nil
+}
+
+func (s *Store) RecvWait(ctx context.Context, name string, d time.Duration) (*Message, error) {
+	return pollUntil(ctx, d, func() (*Message, error) { return s.Recv(name) })
+}
+
+// maxBatch caps how many messages one node turn may fold together.
+const maxBatch = 10
+
+// RecvBatch dequeues the next pending message and, in the same transaction,
+// up to max-1 more that come straight after it in queue order from the same
+// sender, on the same channel, with no reply expected by any of them. That run
+// is one train of thought from one agent ("do X", "also Y", "actually Z"), so a
+// node hands it to one turn instead of one turn each. A message that expects a
+// reply is never folded and never has anything folded into it: its turn's result
+// goes back to its sender alone (invariant 10). Every message returned is acked
+// in this transaction, exactly as Recv acks one. Empty queue is (nil, nil).
+func (s *Store) RecvBatch(name string, max int) ([]Message, error) {
+	if max < 1 {
+		max = 1
+	}
+	if max > maxBatch {
+		max = maxBatch
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
 
-	var m Message
-	row := tx.QueryRow(`
+	rows, err := tx.Query(`
 		SELECT `+msgCols+`
-		FROM messages WHERE to_agent=? AND status='pending' ORDER BY id LIMIT 1`, name)
-	err = scanMessage(row, &m)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
+		FROM messages WHERE to_agent=? AND status='pending' `+queueOrder+` LIMIT ?`, name, max)
 	if err != nil {
 		return nil, fmt.Errorf("recv: %w", err)
 	}
+	var out []Message
+	for rows.Next() {
+		var m Message
+		if err := scanMessage(rows, &m); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("recv: %w", err)
+		}
+		if len(out) > 0 {
+			first := out[0]
+			if first.ExpectsReply || m.ExpectsReply || m.From != first.From || m.Channel != first.Channel {
+				break
+			}
+		}
+		out = append(out, m)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("recv: %w", err)
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
 	now := time.Now().Unix()
-	if _, err := tx.Exec(`UPDATE messages SET status='acked', acked_at=? WHERE id=?`, now, m.ID); err != nil {
-		return nil, fmt.Errorf("ack: %w", err)
+	for i := range out {
+		if _, err := tx.Exec(`UPDATE messages SET status='acked', acked_at=? WHERE id=?`, now, out[i].ID); err != nil {
+			return nil, fmt.Errorf("ack: %w", err)
+		}
+		out[i].Status, out[i].AckedAt = "acked", &now
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	m.Status = "acked"
-	m.AckedAt = &now
-	return &m, nil
+	return out, nil
 }
 
-func (s *Store) RecvWait(ctx context.Context, name string, d time.Duration) (*Message, error) {
-	return pollUntil(ctx, d, func() (*Message, error) { return s.Recv(name) })
+func (s *Store) RecvBatchWait(ctx context.Context, name string, d time.Duration, max int) ([]Message, error) {
+	ms, err := pollUntil(ctx, d, func() (*[]Message, error) {
+		ms, err := s.RecvBatch(name, max)
+		if err != nil || len(ms) == 0 {
+			return nil, err
+		}
+		return &ms, nil
+	})
+	if err != nil || ms == nil {
+		return nil, err
+	}
+	return *ms, nil
 }
 
 func pollUntil[T any](ctx context.Context, d time.Duration, fn func() (*T, error)) (*T, error) {

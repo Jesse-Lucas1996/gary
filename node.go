@@ -147,7 +147,9 @@ func (r *runner) supervise(ctx context.Context, sp *Spawn) {
 	// A requeued spawn carries the session it had, so the agent keeps its context.
 	session := sp.SessionID
 	for ctx.Err() == nil && !asked.Load() {
-		m, err := r.b.RecvWait(waitCtx, sp.Agent, recvWait)
+		// One turn may take a short run of mail from one sender (see RecvBatch);
+		// it is acked as the turn starts, exactly as a single message is.
+		batch, err := r.b.RecvBatchWait(waitCtx, sp.Agent, recvWait, maxBatch)
 		if err != nil {
 			if ctx.Err() != nil || asked.Load() {
 				break
@@ -156,10 +158,16 @@ func (r *runner) supervise(ctx context.Context, sp *Spawn) {
 			sleepCtx(ctx, 5*time.Second)
 			continue
 		}
-		if m == nil {
+		if len(batch) == 0 {
 			continue
 		}
-		fmt.Printf("gary node: %s <- %s (#%d)\n", sp.Agent, m.From, m.ID)
+		m := &batch[0]
+		if len(batch) == 1 {
+			fmt.Printf("gary node: %s <- %s (#%d)\n", sp.Agent, m.From, m.ID)
+		} else {
+			fmt.Printf("gary node: %s <- %s (#%d..#%d, %d messages in one turn)\n",
+				sp.Agent, m.From, m.ID, batch[len(batch)-1].ID, len(batch))
+		}
 		if fresh, err := r.b.TakeReset(sp.ID); err != nil {
 			fmt.Fprintf(os.Stderr, "gary node: %s: reset check: %v\n", sp.Agent, err)
 		} else if fresh {
@@ -174,7 +182,7 @@ func (r *runner) supervise(ctx context.Context, sp *Spawn) {
 			r.report(sp, live)
 		}
 		step("starting " + runtimeOf(sp))
-		out, newSession, err := r.turn(ctx, sp, session, m, step)
+		out, newSession, err := r.turn(ctx, sp, session, batch, step)
 		if err != nil && ctx.Err() != nil {
 			return
 		}
@@ -232,9 +240,9 @@ func (r *runner) report(sp *Spawn, a Activity) {
 // turn runs one claude invocation. Output is stream-json so the node sees each
 // tool call as it starts and can hand it to step; that is the only way to tell
 // a long turn that is working from one blocked on a single command.
-func (r *runner) turn(ctx context.Context, sp *Spawn, session string, m *Message, step func(string)) (string, string, error) {
+func (r *runner) turn(ctx context.Context, sp *Spawn, session string, ms []Message, step func(string)) (string, string, error) {
 	if runtimeOf(sp) == "codex" {
-		return r.codexTurn(ctx, sp, session, m, step)
+		return r.codexTurn(ctx, sp, session, ms, step)
 	}
 	args := []string{"-p", "--output-format", "stream-json", "--verbose", "--permission-mode", sp.PermissionMode}
 	if session == "" {
@@ -257,7 +265,7 @@ func (r *runner) turn(ctx context.Context, sp *Spawn, session string, m *Message
 		return "", "", err
 	}
 	cmd.Dir = sp.Repo
-	cmd.Stdin = strings.NewReader(inbound(m))
+	cmd.Stdin = strings.NewReader(inboundBatch(ms))
 	cmd.Stderr = os.Stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -289,7 +297,7 @@ func runtimeOf(sp *Spawn) string {
 // codexTurn is turn for a codex agent: `codex exec --json`, resumed by thread id.
 // codex has no appended system prompt, so a fresh session gets gary's framing as
 // the head of its first message and keeps it in the thread from then on.
-func (r *runner) codexTurn(ctx context.Context, sp *Spawn, session string, m *Message, step func(string)) (string, string, error) {
+func (r *runner) codexTurn(ctx context.Context, sp *Spawn, session string, ms []Message, step func(string)) (string, string, error) {
 	args := []string{"exec"}
 	if session != "" {
 		args = append(args, "resume", session)
@@ -308,7 +316,7 @@ func (r *runner) codexTurn(ctx context.Context, sp *Spawn, session string, m *Me
 	}
 	args = append(args, "-")
 
-	prompt := inbound(m)
+	prompt := inboundBatch(ms)
 	if session == "" {
 		prompt = systemPrompt(sp) + "\n---\n\n" + prompt
 	}
@@ -539,6 +547,35 @@ func inbound(m *Message) string {
 			"a post costs every member a turn, so post only what all of them need.", m.Channel)
 	}
 	return fmt.Sprintf("%s:\n\n%s\n\n---\n%s", head, m.Body, note)
+}
+
+// inboundBatch frames a turn's mail. One message reads exactly as inbound has
+// always framed it. A folded run (RecvBatch: one sender, one channel, no reply
+// expected by any) is shown in queue order, each with its id and time, so the
+// agent reads "do X", "also Y", "actually Z" as the sequence it was.
+func inboundBatch(ms []Message) string {
+	if len(ms) == 1 {
+		return inbound(&ms[0])
+	}
+	first := ms[0]
+	var b strings.Builder
+	where := ""
+	if first.Channel != "" {
+		where = fmt.Sprintf(" on channel %q, which went to every member", first.Channel)
+	}
+	fmt.Fprintf(&b, "%d messages from agent %q%s, in the order they were sent. Later ones may "+
+		"add to or change earlier ones; act on them together.\n", len(ms), first.From, where)
+	for _, m := range ms {
+		fmt.Fprintf(&b, "\n--- message #%d, sent %s ---\n%s\n", m.ID,
+			time.Unix(m.CreatedAt, 0).UTC().Format(time.RFC3339), m.Body)
+	}
+	b.WriteString("\n---\nNo reply is expected: your final response will not be sent to anyone. Act on these " +
+		"messages, and message someone yourself only if they need something from you.")
+	if first.Channel != "" {
+		fmt.Fprintf(&b, " In particular, do not post to %q just because you received these: "+
+			"a post costs every member a turn, so post only what all of them need.", first.Channel)
+	}
+	return b.String()
 }
 
 // answer routes a turn's result. It goes back to the sender only if that sender

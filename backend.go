@@ -11,13 +11,25 @@ import (
 
 type Backend interface {
 	RegisterOn(name, desc, node string) error
+	RegisterAgent(a AgentSpec) error
 	Unregister(name string) error
 	List() ([]Agent, error)
 	Send(from, to, body string, expectsReply bool) (int64, error)
+	SendMsg(o Outgoing) (int64, error)
+	Retract(id int64, from string) error
 	Inbox(name string) ([]Message, error)
 	Recv(name string) (*Message, error)
 	RecvWait(ctx context.Context, name string, d time.Duration) (*Message, error)
+	RecvBatchWait(ctx context.Context, name string, d time.Duration, max int) ([]Message, error)
 	Recent(limit int) ([]Message, error)
+
+	NewTask(spec TaskSpec) (Task, error)
+	SetTaskStatus(id int64, status, result, from string) (Task, error)
+	GetTask(id int64) (Task, error)
+	Tasks(f TaskFilter) ([]Task, error)
+	AcquireLock(name, by string, ttl time.Duration, note string) (Lock, error)
+	ReleaseLock(name, by string, force bool) error
+	Locks() ([]Lock, error)
 
 	CreateChannel(name, desc string) error
 	DeleteChannel(name string) error
@@ -66,7 +78,15 @@ func (c conn) open() (Backend, error) {
 		if err != nil {
 			return nil, err
 		}
-		return Open(path)
+		st, err := Open(path)
+		if err != nil {
+			return nil, err
+		}
+		// The desk guard never blocks a person; the hub reads them from the same file.
+		if users, err := openUsers(); err == nil {
+			st.isPerson = users.exists
+		}
+		return st, nil
 	}
 	token, err := ResolveToken(c.token)
 	if err != nil {

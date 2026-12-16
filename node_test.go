@@ -38,7 +38,7 @@ func TestTurnBuildsClaudeInvocation(t *testing.T) {
 	r := &runner{b: s, node: "n1", claudeBin: bin, running: map[string]bool{}}
 	sp := &Spawn{ID: 1, Agent: "coder", Node: "n1", Repo: repo, PermissionMode: "acceptEdits", Model: "sonnet"}
 
-	out, session, err := r.turn(context.Background(), sp, "", &Message{From: "planner", Body: "make a file"}, func(string) {})
+	out, session, err := r.turn(context.Background(), sp, "", []Message{{From: "planner", Body: "make a file"}}, func(string) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestTurnResumesExistingSession(t *testing.T) {
 	r := &runner{b: s, node: "n1", claudeBin: bin, running: map[string]bool{}}
 	sp := &Spawn{ID: 1, Agent: "coder", Node: "n1", Repo: t.TempDir(), PermissionMode: "acceptEdits"}
 
-	if _, _, err := r.turn(context.Background(), sp, "sess-existing", &Message{From: "p", Body: "hi"}, func(string) {}); err != nil {
+	if _, _, err := r.turn(context.Background(), sp, "sess-existing", []Message{{From: "p", Body: "hi"}}, func(string) {}); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(record)
