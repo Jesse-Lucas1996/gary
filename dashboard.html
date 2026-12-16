@@ -325,6 +325,181 @@
   #cli-code { color: var(--text); font: 1.05rem var(--mono); user-select: all; }
   #cli-signin { font: inherit; background: none; border: 0; cursor: pointer; padding: 0; font-size: .8rem; }
 
+
+  /* ================= desks: the home view (desk, workers, tasks, shared) ================= */
+  .logo { font-weight: 800; font-size: 1.12rem; letter-spacing: -.03em; }
+  .logo b { color: #8b7cff; }
+  .deskswitch { display: flex; background: var(--surface-2); border: 1px solid var(--line); border-radius: 999px; padding: 3px; }
+  .deskswitch button { background: none; border: 0; padding: .3rem .8rem; border-radius: 999px; font-size: .78rem;
+    color: var(--dim); cursor: pointer; white-space: nowrap; }
+  .deskswitch button.on { background: #8b7cff; color: #fff; font-weight: 600; }
+  .deskswitch:empty { display: none; }
+  .meters { display: flex; gap: 1.1rem; align-items: center; }
+  .meters:empty { display: none; }
+  .meter { font-size: .7rem; color: var(--dim); white-space: nowrap; }
+  .meter .bar { width: 70px; height: 6px; background: var(--surface-2); border-radius: 4px; overflow: hidden; margin-top: 3px; }
+  .meter .bar i { display: block; height: 100%; background: #8b7cff; border-radius: 4px; }
+  .meter.codex .bar i { background: #7dcfa8; }
+  .meter.model .bar i { background: #ff7ce0; }
+  .meter.hot .bar i { background: var(--red); }
+  .meter.stale { opacity: .55; }
+  .morebtn { background: none; border: 1px solid var(--line); color: var(--dim); border-radius: 10px; padding: .3rem .6rem;
+    cursor: pointer; font-size: .82rem; }
+  .morebtn:hover { color: var(--text); border-color: #3b3b47; }
+  .moremenu { position: absolute; right: 1rem; top: calc(100% + 6px); background: var(--surface); border: 1px solid var(--line);
+    border-radius: 12px; padding: .4rem; min-width: 13rem; box-shadow: 0 12px 40px rgba(0,0,0,.5); z-index: 20;
+    display: flex; flex-direction: column; }
+  .moremenu[hidden] { display: none; }
+  .moremenu button, .moremenu a { text-align: left; background: none; border: 0; padding: .5rem .7rem; border-radius: 8px;
+    color: var(--text); cursor: pointer; text-decoration: none; font-size: .88rem; display: flex; justify-content: space-between; gap: 1rem; }
+  .moremenu button:hover, .moremenu a:hover { background: var(--surface-2); }
+  .moremenu button.on { color: #8b7cff; }
+  .moremenu #cli-signin { padding: .5rem .7rem; font-size: .88rem; color: var(--text); }
+  nav.tabs .tab[hidden], .moremenu [hidden] { display: none !important; }
+  .moremenu .sub { color: var(--faint); font-size: .76rem; }
+  .moremenu hr { border: 0; border-top: 1px solid var(--line); margin: .3rem 0; width: 100%; }
+  .moremenu .menu-usage { padding: .4rem .7rem; display: none; flex-wrap: wrap; gap: .6rem 1rem; }
+  header { position: sticky; }
+  body.deskview nav.tabs { display: none; }
+  body.deskview #pulse { display: none; }
+
+  .dk { display: grid; grid-template-columns: 1.05fr 1fr; gap: 16px; padding: 16px 18px; height: 100%; overflow-y: auto; align-items: start; }
+  .dk-stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .dk-card { background: #131317; border: 1px solid var(--line); border-radius: 14px; min-width: 0; }
+  .dk-pad { padding: 14px; }
+  .dk-h { font-size: .74rem; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); margin: 0 0 10px;
+    display: flex; justify-content: space-between; gap: 1rem; font-weight: 600; }
+  .dk-h span { color: var(--dim); }
+  .dk-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; background: var(--faint); }
+  .dk-dot.g { background: #3ddc84; box-shadow: 0 0 8px #3ddc84; }
+  .dk-dot.r { background: #ff5d6c; box-shadow: 0 0 8px #ff5d6c; }
+  .dk-badge { font-size: .62rem; padding: 1px 6px; border-radius: 6px; font-weight: 700; letter-spacing: .02em; }
+  .dk-badge.cl { background: #3a2a1c; color: #ffb98a; }
+  .dk-badge.cx { background: #1c2c3a; color: #8ac8ff; }
+  .dk-badge.fb { background: #3a1c34; color: #ff9ae6; }
+
+  /* chat with the orchestrator */
+  .dk-chat { display: flex; flex-direction: column; height: calc(100dvh - 92px); min-height: 460px; position: sticky; top: 0; }
+  .dk-chathead { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  .dk-av { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: .8rem;
+    background: linear-gradient(135deg,#8b7cff,#ff7ce0); color: #fff; flex: none; }
+  .dk-chathead .nm { font-weight: 700; }
+  .dk-orchstate { font-size: .72rem; color: var(--faint); display: flex; align-items: center; gap: .35rem; }
+  .dk-orchstate.working { color: #3ddc84; }
+  .dk-orchstate .dk-dot { width: 7px; height: 7px; box-shadow: none; }
+  .dk-msgs { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .dk-m { max-width: 82%; padding: 9px 12px; border-radius: 16px; font-size: .88rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .dk-m.me { align-self: flex-end; background: #8b7cff; color: #fff; border-bottom-right-radius: 4px; }
+  .dk-m.them { align-self: flex-start; background: var(--surface-2); border-bottom-left-radius: 4px; }
+  .dk-m .who { font-size: .7rem; opacity: .75; margin-bottom: 2px; font-weight: 600; }
+  .dk-m .t { font-size: .68rem; color: var(--faint); margin-top: 4px; }
+  .dk-m.me .t { color: rgba(255,255,255,.7); text-align: right; }
+  .dk-m img.att { max-width: 100%; max-height: 260px; margin: .35rem 0 0; border-radius: 10px; border: 0; }
+  .dk-tchip { display: inline-block; font-size: .7rem; padding: 1px 7px; border-radius: 999px; background: #2a2550; color: #c9c2ff;
+    margin: 2px 2px 0 0; white-space: nowrap; }
+  .dk-compose { display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--line); align-items: flex-end; }
+  .dk-compose textarea { flex: 1; background: var(--surface-2); border: 1px solid transparent; border-radius: 20px; padding: 9px 14px;
+    resize: none; outline: none; min-height: 40px; max-height: 160px; line-height: 1.4; font-size: .9rem; }
+  .dk-compose textarea:focus { border-color: #8b7cff; }
+  .dk-compose button { flex: none; width: 40px; height: 40px; border-radius: 50%; border: 0; background: #8b7cff; color: #fff;
+    font-weight: 700; cursor: pointer; font-size: 1rem; }
+  .dk-compose button:disabled { opacity: .4; cursor: not-allowed; }
+  .dk-compose .attach { background: var(--surface-2); color: var(--dim); }
+  .dk-chathint { font-size: .72rem; color: var(--red); padding: 0 14px 8px; }
+  .dk-chathint:empty { display: none; }
+  .dk-empty { color: var(--faint); font-size: .82rem; padding: .3rem 0; }
+
+  /* workers */
+  .dk-workers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .dk-w { background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; cursor: pointer;
+    text-align: left; color: inherit; font: inherit; min-width: 0; display: flex; flex-direction: column; justify-content: flex-start; }
+  .dk-w:hover { border-color: #3b3b47; }
+  .dk-w.stuck { border-color: #5a2730; }
+  .dk-w .top { display: flex; align-items: center; gap: 8px; }
+  .dk-w .nm { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dk-w .dk-badge { margin-left: auto; }
+  .dk-w .stp { font-size: .82rem; margin-top: 6px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .dk-w .stp.idle { color: var(--faint); }
+  .dk-w .meta { font-size: .7rem; color: var(--faint); margin-top: 3px; display: flex; justify-content: space-between; gap: .5rem; }
+  .dk-w .meta .bad { color: #ff5d6c; }
+  .dk-w .meta span { white-space: nowrap; }
+  .dk-w .meta span:first-child { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+  /* tasks */
+  .dk-board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .dk-col h3 { font-size: .7rem; color: var(--dim); margin: 0 0 6px; font-weight: 600; letter-spacing: .04em; }
+  .dk-t { display: block; width: 100%; text-align: left; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px;
+    padding: 8px; font: inherit; font-size: .78rem; margin-bottom: 6px; color: inherit; cursor: pointer; overflow-wrap: anywhere; }
+  .dk-t:hover { border-color: #3b3b47; }
+  .dk-t .who { font-size: .68rem; color: var(--faint); margin-top: 4px; }
+  .dk-col.done .dk-t { opacity: .6; }
+
+  /* shared */
+  .dk-locks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .dk-lock { background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: .78rem; min-width: 0; }
+  .dk-lock b { display: block; font-size: .8rem; }
+  .dk-lock .held { color: #ffb547; } .dk-lock .free { color: #3ddc84; }
+  .dk-shared { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+  .dk-sh { background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: .78rem;
+    display: flex; gap: .4rem; align-items: center; cursor: pointer; text-align: left; color: inherit; font-family: inherit; min-width: 0; }
+  .dk-sh span.txt { overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .dk-sh .role { color: var(--dim); }
+
+  /* worker view */
+  .wv { max-width: 760px; margin: 0 auto; padding: 12px 16px 24px; height: 100%; overflow-y: auto; }
+  .wv-top { display: flex; align-items: center; gap: 10px; padding: 6px 4px 14px; }
+  .wv-top .bk { background: none; border: 0; color: #8b7cff; font-size: 1.5rem; cursor: pointer; padding: 0 .3rem; line-height: 1; }
+  .wv-top .nm { font-weight: 700; font-size: 1.1rem; }
+  .wv-top .desk { margin-left: auto; color: var(--dim); font-size: .78rem; }
+  .wv .dk-card { padding: 14px; margin-bottom: 12px; }
+  .wv-now b { font-size: .98rem; display: block; }
+  .wv-now .sub { color: var(--dim); font-size: .8rem; margin-top: 4px; }
+  .wv-feed .row { display: flex; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line-soft); font-size: .8rem; }
+  .wv-feed .row:last-child { border-bottom: 0; }
+  .wv-feed .tm { color: var(--faint); width: 46px; flex: none; font-variant-numeric: tabular-nums; }
+  .wv-feed .tm.now { color: #3ddc84; }
+  .wv-feed .tool { color: #8b7cff; width: 58px; flex: none; }
+  .wv-feed .tool.end { color: #3ddc84; } .wv-feed .tool.fail { color: #ff5d6c; }
+  .wv-feed .what { min-width: 0; overflow-wrap: anywhere; }
+  .wv-res .row { font-size: .8rem; padding: 6px 0; border-bottom: 1px solid var(--line-soft); overflow-wrap: anywhere; }
+  .wv-res .row:last-child { border-bottom: 0; }
+  .wv-res .row span { color: var(--faint); }
+  .wv-btns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .wv-btns button { padding: 9px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); font-size: .8rem;
+    cursor: pointer; color: var(--text); }
+  .wv-btns button:hover { border-color: #3b3b47; }
+  .wv-msg { margin-top: 10px; display: flex; gap: 8px; }
+  .wv-msg[hidden] { display: none; }
+  .wv-msg textarea { flex: 1; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px;
+    min-height: 60px; outline: none; resize: vertical; }
+  .wv-msg button { background: #8b7cff; color: #fff; border: 0; border-radius: 10px; padding: 0 14px; cursor: pointer; font-weight: 600; }
+  .wv-hint { font-size: .74rem; color: var(--faint); margin-top: 6px; }
+  .wv-hint.bad { color: var(--red); }
+  dialog.dk-task { background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 14px; padding: 0;
+    width: min(34rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 2rem); }
+  dialog.dk-task::backdrop { background: rgba(0,0,0,.6); }
+  dialog.dk-task .in { padding: 1rem 1.1rem; display: grid; gap: .7rem; }
+  dialog.dk-task h3 { margin: 0; font-size: 1rem; }
+  dialog.dk-task .lbl { font-size: .7rem; color: var(--faint); text-transform: uppercase; letter-spacing: .06em; }
+  dialog.dk-task .txt { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .86rem; background: var(--bg); border: 1px solid var(--line-soft);
+    border-radius: 8px; padding: .55rem .7rem; max-height: 14rem; overflow-y: auto; }
+  dialog.dk-task .times { font-size: .78rem; color: var(--dim); }
+
+  @media (max-width: 1100px) { .dk-locks { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 720px) {
+    .dk { display: flex; flex-direction: column; padding: 12px; gap: 12px; }
+    .dk > * { flex: none; }
+    .dk-stack { gap: 12px; }
+    .dk-chat { height: auto; min-height: 0; position: static; }
+    .dk-msgs { flex: none; max-height: 62dvh; }
+    .meters { display: none; }
+    .moremenu .menu-usage { display: flex; }
+    .deskswitch button { padding: .3rem .65rem; }
+    header { flex-wrap: nowrap; }
+    body.deskview header .usage { display: none; }
+    .dk-compose textarea { font-size: 16px; }
+    .moremenu { right: .6rem; }
+  }
   .back { display: none; }
   @media (max-width: 720px) {
     /* ---- phone / installed PWA ---- */
@@ -414,15 +589,27 @@
 <body>
 
 <header>
-  <div class="brand">gary<span class="dbpath" id="db-path"></span></div>
+  <div class="brand"><span class="logo">gary<b>.</b></span><span class="dbpath" id="db-path"></span></div>
+  <div class="deskswitch" id="deskswitch"></div>
   <div class="spacer"></div>
   <div class="pulse" id="pulse"></div>
-  <span class="usage" id="usage" title="Claude and Codex usage"></span>
-  <button class="signout" type="button" id="cli-signin" hidden>CLI sign-in</button>
-  <a class="signout" id="signout" href="logout">sign out</a>
+  <div class="meters" id="meters" title="Claude and Codex usage"></div>
+  <button class="morebtn" type="button" id="more-btn" aria-haspopup="true" aria-expanded="false">More ▾</button>
+  <div class="moremenu" id="more-menu" hidden>
+    <button type="button" data-go="desk" id="go-desk">Desk</button>
+    <button type="button" data-go="rooms">Rooms<span class="sub" id="m-rooms"></span></button>
+    <button type="button" data-go="inbox">Inbox<span class="sub" id="m-inbox"></span></button>
+    <button type="button" data-go="agents" id="go-agents">Agents &amp; machines<span class="sub" id="m-agents"></span></button>
+    <button type="button" data-go="people" id="go-people" hidden>People</button>
+    <hr>
+    <div class="menu-usage" id="menu-usage"></div>
+    <button class="signout" type="button" id="cli-signin" hidden>CLI sign-in</button>
+    <a class="signout" id="signout" href="logout">Sign out</a>
+  </div>
 </header>
 
 <nav class="tabs">
+  <button class="tab" data-tab="desk" id="desk-tab">Desk</button>
   <button class="tab on" data-tab="rooms">Rooms<span class="count" id="c-rooms"></span></button>
   <button class="tab" data-tab="inbox">Inbox<span class="count" id="c-inbox"></span></button>
   <button class="tab" data-tab="agents">Agents<span class="count" id="c-agents"></span></button>
@@ -430,6 +617,55 @@
 </nav>
 
 <main>
+  <section class="panel" id="p-desk">
+    <div class="dk">
+      <section class="dk-card dk-chat">
+        <div class="dk-chathead"><div class="dk-av" id="dk-av">OJ</div>
+          <div><div class="nm" id="dk-orch">orch</div><div class="dk-orchstate" id="dk-orchstate"></div></div></div>
+        <div class="dk-msgs" id="dk-msgs"></div>
+        <div class="dk-chathint" id="dk-chathint"></div>
+        <div class="pending" id="dk-pending" style="padding:0 12px"></div>
+        <form class="dk-compose" id="dk-compose">
+          <input type="file" id="dk-file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+          <button type="button" class="attach" id="dk-attach" title="Attach a picture">📎</button>
+          <textarea id="dk-text" rows="1" placeholder="Message the orchestrator…"></textarea>
+          <button type="submit" id="dk-send" title="Send">↑</button>
+        </form>
+      </section>
+      <div class="dk-stack">
+        <section class="dk-card dk-pad">
+          <div class="dk-h">Workers <span>tap one to watch it live</span></div>
+          <div class="dk-workers" id="dk-workers"></div>
+        </section>
+        <section class="dk-card dk-pad">
+          <div class="dk-h">Tasks <span id="dk-desklabel"></span></div>
+          <div class="dk-board" id="dk-board"></div>
+        </section>
+        <section class="dk-card dk-pad">
+          <div class="dk-h">Shared</div>
+          <div class="dk-locks" id="dk-locks"></div>
+          <div class="dk-shared" id="dk-shared"></div>
+        </section>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="p-worker">
+    <div class="wv">
+      <div class="wv-top" id="wv-top"></div>
+      <div class="dk-card wv-now"><div class="dk-h">Now on</div><div id="wv-now"></div></div>
+      <div class="dk-card wv-feed"><div class="dk-h">Live <span id="wv-feedhint"></span></div><div id="wv-feed"></div></div>
+      <div class="dk-card wv-res"><div class="dk-h">Recent results</div><div id="wv-res"></div></div>
+      <div class="wv-btns" id="wv-btns">
+        <button type="button" id="wv-message">💬 Message</button>
+        <button type="button" id="wv-stop">⏸ Stop after turn</button>
+        <button type="button" id="wv-reset">↺ Fresh session</button>
+      </div>
+      <form class="wv-msg" id="wv-msg" hidden><textarea id="wv-msgtext" placeholder="Message…"></textarea><button type="submit">Send</button></form>
+      <div class="wv-hint" id="wv-hint"></div>
+    </div>
+  </section>
+
   <section class="panel on" id="p-rooms">
     <div class="rooms">
       <aside class="roomlist">
@@ -600,14 +836,19 @@
   </form>
 </dialog>
 
+<dialog class="dk-task" id="task-dlg"><div class="in" id="task-body"></div></dialog>
+
 <script>
 // ponytail: 1s polling, no websocket/SSE — SQLite has no notify, and this is the
 // same tradeoff `gary watch` makes. Fine at dashboard scale.
 const seen = new Set();
 let state = {};
-const TABS = ["rooms", "inbox", "agents", "people"];
-let tab = location.hash.replace("#", "") || localStorage.getItem("gary.tab") || "rooms";
-if (!TABS.includes(tab)) tab = "rooms";
+const TABS = ["desk", "worker", "rooms", "inbox", "agents", "people"];
+// "#worker/<name>" is one worker's live view; every other hash is a tab.
+let tab = location.hash.replace("#", "") || localStorage.getItem("gary.tab") || "desk";
+let wantWorker = null;
+if (tab.startsWith("worker/")) { wantWorker = decodeURIComponent(tab.slice(7)); tab = "worker"; }
+if (!TABS.includes(tab) || (tab === "worker" && !wantWorker)) tab = "desk";
 let room = localStorage.getItem("gary.room") || null;
 let roomOpen = false;          // phones: showing one room full screen instead of the list
 let headExpanded = false;      // phones: room details (description, members, actions) unfolded
@@ -1449,17 +1690,392 @@ async function savePerson(e) {
   tick();
 }
 
+/* ---------------- desks: home view ---------------- */
+
+// Which desk the page shows. A person's own desk is the default: the operator
+// account "admin" works Jesse's desk, an account named after a desk works that
+// one. The other desk can be viewed from the switch.
+const DESK_ORDER = ["jesse", "nick"];
+function desks() {
+  const set = new Set(DESK_ORDER);
+  for (const a of state.agents || []) if (a.desk && a.desk !== "shared") set.add(a.desk);
+  return [...set];
+}
+function myDesk() {
+  if (state.me === "admin") return "jesse";
+  return desks().includes(state.me) ? state.me : "jesse";
+}
+let desk = localStorage.getItem("gary.desk") || null;
+function curDesk() {
+  if (!desk || !desks().includes(desk)) desk = myDesk();
+  return desk;
+}
+function deskLabel(d) { return d.charAt(0).toUpperCase() + d.slice(1) + "'s desk"; }
+function deskView() { return !state.guest; }   // guests see only their rooms
+
+let wvAgent = null;          // the worker the worker view is watching
+let wvSteps = [];            // its step history, newest first (v1/steps)
+let wvStepsFor = null;
+
+function spawnOf(name) {
+  return (state.spawns || []).filter(s => s.agent === name).sort((a, b) => b.id - a.id)[0] || null;
+}
+function nodeUp(name) {
+  const staleAfter = state.stale_after || 90, now = Date.now() / 1000;
+  return (state.nodes || []).some(n => n.name === name && now - n.last_seen < staleAfter);
+}
+function runtimeBadge(sp) {
+  if (!sp) return "";
+  if ((sp.runtime || "") === "codex") return `<span class="dk-badge cx">CODEX</span>`;
+  if (/fable/i.test(sp.model || "")) return `<span class="dk-badge fb">FABLE</span>`;
+  return `<span class="dk-badge cl">CLAUDE</span>`;
+}
+// working | stuck | idle | offline | stopped
+function liveState(sp) {
+  if (!sp || !LIVE.has(sp.status)) return "stopped";
+  if (sp.status !== "running") return "idle";
+  if (!nodeUp(sp.node)) return "offline";
+  if (!sp.turn_msg) return "idle";
+  const age = Date.now() / 1000 - (sp.step_at || sp.turn_started);
+  return age >= STEP_STUCK ? "stuck" : "working";
+}
+function dotClass(st) { return st === "working" ? "g" : st === "stuck" ? "r" : ""; }
+
+const base = p => String(p || "").split("/").filter(Boolean).pop() || p;
+// A step as a person would say it: "Bash: make test" -> "Running make test".
+function plainStep(step) {
+  if (!step) return "";
+  const i = step.indexOf(": ");
+  const tool = i > 0 ? step.slice(0, i) : step, what = i > 0 ? step.slice(i + 2) : "";
+  const verbs = {Bash: "Running", Read: "Reading", Edit: "Editing", MultiEdit: "Editing", Write: "Writing", NotebookEdit: "Editing",
+    Grep: "Searching for", Glob: "Looking for", WebFetch: "Fetching", WebSearch: "Searching the web for", Task: "Delegating",
+    Agent: "Delegating", TodoWrite: "Updating its to-do list", Skill: "Using skill", ToolSearch: "Loading tools"};
+  if (step === "thinking") return "Thinking";
+  if (step === "writing") return "Writing its answer";
+  if (/^starting /.test(step)) return "Starting " + step.slice(9);
+  const file = /^(Read|Edit|MultiEdit|Write|NotebookEdit)$/.test(tool) ? base(what) : what;
+  if (verbs[tool]) return verbs[tool] + (file ? " " + file : "");
+  if (tool.startsWith("mcp__")) return "Using " + tool.split("__").pop().replace(/_/g, " ") + (what ? ": " + what : "");
+  return what ? tool + ": " + what : tool;
+}
+// [tool label, detail] for the live feed.
+function feedParts(e) {
+  if (e.kind === "end") return [e.failed ? "failed" : "done", e.step];
+  const s = e.step, i = s.indexOf(": ");
+  if (s === "thinking") return ["think", ""];
+  if (s === "writing") return ["write", ""];
+  if (/^starting /.test(s)) return ["start", s.slice(9)];
+  if (i < 0) return [s.slice(0, 12), ""];
+  const tool = s.slice(0, i), what = s.slice(i + 2);
+  const short = tool.startsWith("mcp__") ? tool.split("__").pop() : tool;
+  return [short.slice(0, 12), /^(Read|Edit|MultiEdit|Write)$/.test(tool) ? base(what) : what];
+}
+function hhmm(unix) {
+  const d = new Date(unix * 1000), now = new Date();
+  const t = d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", hour12: false});
+  return d.toDateString() === now.toDateString() ? t : d.toLocaleDateString([], {month: "short", day: "numeric"}) + " " + t;
+}
+function shortDur(secs) {
+  secs = Math.max(0, Math.round(secs));
+  if (secs < 60) return secs + "s";
+  if (secs < 600) return Math.floor(secs / 60) + "m " + (secs % 60) + "s";
+  if (secs < 3600) return Math.floor(secs / 60) + "m";
+  return Math.floor(secs / 3600) + "h " + Math.floor(secs % 3600 / 60) + "m";
+}
+function taskTitle(t) { return t.body.split("\n")[0]; }
+function deskTasks(d) { return (state.tasks || []).filter(t => t.desk === d); }
+function currentTask(name) {
+  const mine = (state.tasks || []).filter(t => t.to === name);
+  return mine.filter(t => t.status === "doing").sort((a, b) => b.updated_at - a.updated_at)[0]
+      || mine.filter(t => t.status === "open").sort((a, b) => a.id - b.id)[0] || null;
+}
+
+function renderDeskSwitch() {
+  if (!deskView()) { paint("deskswitch", ""); return; }
+  const d = curDesk();
+  paint("deskswitch", desks().map(x =>
+    `<button type="button" class="${x === d ? "on" : ""}" data-desk="${esc(x)}">${esc(deskLabel(x))}</button>`).join(""));
+  document.querySelectorAll("#deskswitch button").forEach(b => b.onclick = () => {
+    desk = b.dataset.desk; localStorage.setItem("gary.desk", desk);
+    if (tab !== "desk") setTab("desk");
+    dkSeenTop = null; render();
+  });
+}
+
+// The orchestrator's room: orch-<desk>. Its posts are this desk's chat.
+let dkSeenTop = null;
+function renderDeskChat(d) {
+  const orch = "orch-" + d, chan = (state.channels || []).find(c => c.name === orch);
+  const sp = spawnOf(orch), st = liveState(sp);
+  const doing = deskTasks(d).filter(t => t.status === "doing").length;
+  $("dk-av").textContent = ("O" + d[0]).toUpperCase();
+  $("dk-orch").textContent = orch;
+  const words = {working: "working", stuck: "working (one step a long time)", idle: "idle", offline: "node offline", stopped: "not running"}[st];
+  paint("dk-orchstate", `<span class="dk-dot ${dotClass(st) || (st === "idle" ? "" : "")}"></span>${esc(words)}${
+    doing ? ` · ${doing} task${doing === 1 ? "" : "s"} running` : ""}`);
+  $("dk-orchstate").className = "dk-orchstate " + (st === "working" || st === "stuck" ? "working" : "");
+  const posts = chan ? roomPosts(orch) : [];
+  const el = $("dk-msgs");
+  const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  const body = p => {
+    // Task lines the orchestrator writes ("#41 deadlock fix → opus-1") become chips.
+    return p.body.split("\n").map(line => /^\s*#\d+\b.*→/.test(line)
+      ? `<span class="dk-tchip">${esc(line.trim())}</span>` : rich(line)).join("\n")
+      .replace(/<\/span>\n(?=<span class="dk-tchip">)/g, "</span>");
+  };
+  paint("dk-msgs", !chan
+    ? `<div class="dk-empty">There's no #${esc(orch)} room yet. Make it and put ${esc(orch)} in it:<br><br>
+        <code>gary channel new ${esc(orch)}</code><br><code>gary channel join ${esc(orch)} --agent ${esc(orch)}</code></div>`
+    : posts.length ? posts.map(p => {
+        const them = p.from === orch;
+        const who = !them && p.from !== state.me ? `<div class="who">${esc(p.from)}</div>`
+                  : them ? "" : "";
+        return `<div class="dk-m ${them ? "them" : "me"}">${who}${body(p)}<div class="t">${hhmm(p.created_at)}</div></div>`;
+      }).join("") : `<div class="dk-empty">Nothing here yet. Tell ${esc(orch)} what you need.</div>`);
+  const top = posts.length ? posts[posts.length - 1].id : 0;
+  if (atBottom || dkSeenTop === null || top !== dkSeenTop && posts[posts.length - 1]?.from === state.me) el.scrollTop = el.scrollHeight;
+  dkSeenTop = top;
+  const ok = !!chan && state.api;
+  $("dk-text").disabled = $("dk-send").disabled = $("dk-attach").disabled = !ok;
+  $("dk-text").placeholder = chan ? `Message ${orch}…` : `no #${orch} room`;
+}
+
+function renderWorkers(d) {
+  const orch = "orch-" + d;
+  const ws = (state.agents || []).filter(a => a.desk === d && a.name !== orch && a.role !== "orchestrator")
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const now = Date.now() / 1000;
+  paint("dk-workers", ws.length ? ws.map(a => {
+    const sp = spawnOf(a.name), st = liveState(sp), t = currentTask(a.name);
+    const age = sp && sp.turn_msg ? shortDur(now - (sp.step_at || sp.turn_started)) : "";
+    let line, cls = "";
+    if (st === "working" || st === "stuck") line = plainStep(sp.step) || "Starting";
+    else if (st === "offline") { line = "Node not checking in"; cls = "idle"; }
+    else if (st === "stopped") { line = "Not running"; cls = "idle"; }
+    else { line = sp && sp.last_turn_at ? `Idle · last turn ${ago(sp.last_turn_at)}` : "Idle · waiting for mail"; cls = "idle"; }
+    if (st === "stuck") line += ` (one step ${shortDur(now - sp.step_at)})`;
+    const left = t ? `task #${t.id}` : esc(a.role || "worker");
+    const right = st === "stuck" ? `<span class="bad">looks stuck</span>` : age;
+    return `<button type="button" class="dk-w ${st === "stuck" ? "stuck" : ""}" data-worker="${esc(a.name)}">
+      <div class="top"><span class="dk-dot ${dotClass(st)}"></span><span class="nm">${esc(a.name)}</span>${runtimeBadge(sp)}</div>
+      <div class="stp ${cls}">${esc(line)}</div>
+      <div class="meta"><span>${left}${a.pending ? ` · ${a.pending} queued` : ""}</span><span>${right}</span></div></button>`;
+  }).join("") : `<div class="dk-empty">No workers on this desk. <code>gary register &lt;name&gt; --owner ${esc(d)} --role worker</code></div>`);
+  document.querySelectorAll("#dk-workers [data-worker]").forEach(b => b.onclick = () => openWorker(b.dataset.worker));
+}
+
+function renderBoard(d) {
+  $("dk-desklabel").textContent = "desk: " + d;
+  const all = deskTasks(d), now = Date.now() / 1000;
+  const open = all.filter(t => t.status === "open").sort((a, b) => a.id - b.id);
+  const doing = all.filter(t => t.status === "doing").sort((a, b) => a.id - b.id);
+  const done = all.filter(t => t.status === "done").sort((a, b) => b.updated_at - a.updated_at).slice(0, 10);
+  const card = (t, sub) => `<button type="button" class="dk-t" data-task="${t.id}">#${t.id} ${esc(taskTitle(t))}<div class="who">${sub}</div></button>`;
+  const col = (name, cls, items, sub) => `<div class="dk-col ${cls}"><h3>${name} · ${items.length}</h3>${items.map(t => card(t, sub(t))).join("")}</div>`;
+  paint("dk-board", col("OPEN", "", open, t => esc(t.to) + " · " + ago(t.created_at))
+    + col("DOING", "", doing, t => esc(t.to) + " · " + shortDur(now - t.updated_at))
+    + col("DONE", "done", done, t => esc(t.to) + (t.result ? " · " + esc(firstLineOf(t.result, 60)) : "")));
+  document.querySelectorAll("#dk-board [data-task]").forEach(b => b.onclick = () => openTask(+b.dataset.task));
+}
+function firstLineOf(s, n) { s = String(s || "").trim().split("\n")[0]; return s.length > n ? s.slice(0, n - 1) + "…" : s; }
+
+function openTask(id) {
+  const t = (state.tasks || []).find(x => x.id === id);
+  if (!t) return;
+  const when = u => u ? `${hhmm(u)} (${ago(u)})` : "—";
+  $("task-body").innerHTML = `<h3>#${t.id} ${esc(taskTitle(t))}</h3>
+    <div class="times">${esc(t.status)} · ${esc(t.from)} → ${esc(t.to)} · desk ${esc(t.desk || "—")}</div>
+    <div><div class="lbl">Brief</div><div class="txt">${rich(t.body)}</div></div>
+    <div><div class="lbl">Result</div><div class="txt">${t.result ? rich(t.result) : '<span style="color:var(--faint)">none yet</span>'}</div></div>
+    <div class="times">created ${when(t.created_at)} · updated ${when(t.updated_at)}</div>
+    <div class="dlgfoot">${t.to ? `<button type="button" class="stop" id="task-worker">Watch ${esc(t.to)}</button>` : ""}
+      <button type="button" class="send" id="task-close">Close</button></div>`;
+  $("task-dlg").showModal();
+  $("task-close").onclick = () => $("task-dlg").close();
+  const w = $("task-worker");
+  if (w) w.onclick = () => { $("task-dlg").close(); openWorker(t.to); };
+}
+
+// Every lock anyone uses, and the usual shared ones even while free.
+const KNOWN_LOCKS = [["phone-fast", "📱", "Fast phone"], ["phone-slow", "📱", "Slow phone"], ["mbr-dev", "🔒", "MBR DEV hold"], ["sober", "🎮", "Sober"]];
+function renderShared() {
+  const now = Date.now() / 1000;
+  const held = new Map((state.locks || []).filter(l => l.expires_at > now).map(l => [l.name, l]));
+  const names = [...KNOWN_LOCKS.map(k => k[0]), ...[...held.keys()].filter(n => !KNOWN_LOCKS.some(k => k[0] === n)).sort()];
+  paint("dk-locks", names.map(n => {
+    const k = KNOWN_LOCKS.find(x => x[0] === n), l = held.get(n);
+    const label = k ? `${k[1]} ${k[2]}` : `🔒 ${n}`;
+    return `<div class="dk-lock" title="${l && l.note ? esc(l.note) : ""}"><b>${esc(label)}</b>${l
+      ? `<span class="held">${esc(l.holder)} · ${shortDur(l.expires_at - now)} left</span>` : `<span class="free">free</span>`}</div>`;
+  }).join(""));
+  const sh = (state.agents || []).filter(a => a.desk === "shared").sort((a, b) => a.name.localeCompare(b.name));
+  paint("dk-shared", sh.map(a => {
+    const sp = spawnOf(a.name), st = liveState(sp);
+    const doing = st === "working" || st === "stuck" ? plainStep(sp.step) : st === "offline" ? "offline" : st === "stopped" ? "not running" : "idle";
+    return `<button type="button" class="dk-sh" data-worker="${esc(a.name)}"><span class="dk-dot ${dotClass(st)}"></span>
+      <span class="txt"><b>${esc(a.name)}</b> <span class="role">${esc(a.role || "")}</span> · ${esc(doing)}</span></button>`;
+  }).join("") || `<div class="dk-empty">no shared agents</div>`);
+  document.querySelectorAll("#dk-shared [data-worker]").forEach(b => b.onclick = () => openWorker(b.dataset.worker));
+}
+
+function renderDesk() {
+  if (!deskView()) return;
+  const d = curDesk();
+  renderDeskChat(d);
+  renderWorkers(d);
+  renderBoard(d);
+  renderShared();
+}
+
+/* ---------------- desks: one worker, live ---------------- */
+
+function openWorker(name) {
+  wvAgent = name;
+  if (wvStepsFor !== name) { wvSteps = []; wvStepsFor = name; }
+  $("wv-msg").hidden = true; $("wv-hint").textContent = "";
+  setTab("worker");
+  loadSteps();
+  render();
+}
+
+async function loadSteps() {
+  if (!wvAgent || !state.api) return;
+  const name = wvAgent;
+  try {
+    const r = await fetch("v1/steps?agent=" + encodeURIComponent(name) + "&limit=50");
+    if (!r.ok) return;
+    const got = await r.json();
+    if (name === wvAgent) { wvSteps = got; wvStepsFor = name; renderWorker(); }
+  } catch {}
+}
+
+function renderWorker() {
+  const name = wvAgent;
+  if (!name) return;
+  const a = (state.agents || []).find(x => x.name === name) || {name};
+  const sp = spawnOf(name), st = liveState(sp), now = Date.now() / 1000;
+  paint("wv-top", `<button type="button" class="bk" id="wv-back" title="Back to the desk">‹</button>
+    <span class="dk-dot ${dotClass(st)}"></span><span class="nm">${esc(name)}</span>${runtimeBadge(sp)}
+    <span class="desk">${a.desk ? esc(a.desk === "shared" ? "shared" : deskLabel(a.desk)) : ""}${a.role ? " · " + esc(a.role) : ""}</span>`);
+  $("wv-back").onclick = () => setTab("desk");
+
+  const t = (state.tasks || []).filter(x => x.to === name && x.status === "doing").sort((x, y) => y.updated_at - x.updated_at)[0];
+  const working = st === "working" || st === "stuck";
+  let now_html;
+  if (t) {
+    const started = working ? sp.turn_started : t.updated_at;
+    now_html = `<b>#${t.id} ${esc(taskTitle(t))}</b><div class="sub">from ${esc(t.from)} · started ${hhmm(started)} · ${shortDur(now - started)} in</div>`;
+  } else if (working) {
+    const msg = (state.messages || []).find(m => m.id === sp.turn_msg);
+    const ask = msg ? firstLineOf(msg.body, 120) : "a message";
+    now_html = `<b>${esc(ask)}</b><div class="sub">from ${esc(sp.turn_from)} · started ${hhmm(sp.turn_started)} · ${shortDur(now - sp.turn_started)} in</div>`;
+  } else {
+    const why = {offline: "Its node isn't checking in.", stopped: "Not running.", idle: "Idle, waiting for mail."}[st] || "Idle.";
+    now_html = `<b>Nothing right now</b><div class="sub">${why}${sp && sp.last_turn_at ? ` Last turn ${ago(sp.last_turn_at)}, took ${shortDur(sp.last_turn_secs)}.` : ""}</div>`;
+  }
+  paint("wv-now", now_html);
+
+  $("wv-feedhint").textContent = state.api ? "last 50 steps" : "";
+  const steps = wvStepsFor === name ? wvSteps : [];
+  paint("wv-feed", steps.length ? steps.map((e, i) => {
+    const [tool, what] = feedParts(e);
+    const live = i === 0 && working && e.kind === "step" && sp.turn_msg === e.turn_msg;
+    const tcls = e.kind === "end" ? (e.failed ? "fail" : "end") : "";
+    return `<div class="row"><span class="tm ${live ? "now" : ""}">${live ? "now" : hhmm(e.at).slice(-5)}</span>
+      <span class="tool ${tcls}">${esc(tool)}</span><span class="what">${esc(what)}</span></div>`;
+  }).join("") : `<div class="dk-empty">${state.api ? "No steps recorded yet. They appear as it works." : "Steps need the hub's API."}</div>`);
+
+  const res = (state.tasks || []).filter(x => x.to === name && (x.status === "done" || x.status === "cancelled"))
+    .sort((x, y) => y.updated_at - x.updated_at).slice(0, 5);
+  let rows = res.map(x => `<div class="row">#${x.id} ${esc(taskTitle(x))} <span>· ${esc(x.status)} ${hhmm(x.updated_at)}${
+    x.result ? " · " + esc(firstLineOf(x.result, 90)) : ""}</span></div>`);
+  if (sp && sp.last_turn_at) rows.push(`<div class="row">Last turn <span>· ${hhmm(sp.last_turn_at)} · ${shortDur(sp.last_turn_secs)}${
+    sp.last_failed ? " · failed" : ""} · ${esc(firstLineOf(sp.last_result, 140))}</span></div>`);
+  paint("wv-res", rows.join("") || `<div class="dk-empty">nothing finished yet</div>`);
+
+  const can = admin() && sp && LIVE.has(sp.status);
+  $("wv-stop").disabled = $("wv-reset").disabled = !can;
+  $("wv-message").disabled = !admin();
+  $("wv-btns").style.opacity = admin() ? "" : ".5";
+}
+
+async function sendTo(to, body) {
+  const reg = await fetch("v1/register", {method: "POST", headers: H, body: JSON.stringify({Name: state.me, Description: "dashboard"})});
+  if (!reg.ok) throw new Error((await reg.json().catch(() => ({}))).error || "could not register as " + state.me);
+  const r = await fetch("v1/send", {method: "POST", headers: H, body: JSON.stringify({from: state.me, to, body, expects_reply: false})});
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "send failed");
+}
+
+// The chat box: posts to the orchestrator's room as the signed-in person.
+let dkPending = [];
+function renderDkPending() {
+  $("dk-pending").innerHTML = dkPending.map((p, i) =>
+    `<span class="thumb"><img src="${p.url}" alt="${esc(p.name)}"><button type="button" data-drop="${i}" title="Remove">✕</button></span>`).join("");
+}
+async function dkSubmit(e) {
+  e.preventDefault();
+  const box = $("dk-text"), hint = $("dk-chathint");
+  const chan = "orch-" + curDesk();
+  let body = box.value.trim();
+  if (!body && !dkPending.length) return;
+  box.disabled = $("dk-send").disabled = true;
+  try {
+    if (dkPending.length) {
+      const markers = [];
+      for (const p of dkPending) markers.push(await upload(p));
+      body = [body, ...markers].filter(Boolean).join("\n");
+    }
+    await post(chan, body);
+    dkPending.forEach(p => URL.revokeObjectURL(p.url)); dkPending = []; renderDkPending();
+    box.value = ""; box.style.height = ""; hint.textContent = "";
+    dkSeenTop = -1;
+  } catch (err) {
+    hint.textContent = String(err.message || err);
+  } finally {
+    box.disabled = $("dk-send").disabled = false;
+    box.focus();
+    tick();
+  }
+}
+
+// Usage as small meters in the header, and as the same in the More menu on phones.
+function meters(u) {
+  const out = [];
+  const add = (label, w, cls) => {
+    if (!w || w.percent == null) return;
+    const left = w.resets_at ? shortDur(Date.parse(w.resets_at) / 1000 - Date.now() / 1000) : "";
+    out.push(`<div class="meter ${cls}${w.percent >= 80 ? " hot" : ""}${u.stale && cls !== "codex" ? " stale" : ""}" title="${esc(label)}: ${Math.round(w.percent)}%${left ? ", resets in " + left : ""}">${esc(label)}
+      <div class="bar"><i style="width:${Math.min(100, Math.max(2, w.percent))}%"></i></div></div>`);
+  };
+  if (!u.error) {
+    add("Claude 5h", u.five_hour, "");
+    add("Claude week", u.seven_day, "");
+    for (const m of u.models || []) add(m.label + " week", m, "model");
+  }
+  if (u.codex) {
+    if (u.codex.primary) add("Codex " + (u.codex.primary.label || ""), u.codex.primary, "codex");
+    if (u.codex.secondary) add("Codex " + (u.codex.secondary.label || ""), u.codex.secondary, "codex");
+  }
+  return out.join("");
+}
+
 /* ---------------- shell ---------------- */
 
 function setTab(name) {
   tab = name;
-  localStorage.setItem("gary.tab", name);
-  if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
+  if (name !== "worker") localStorage.setItem("gary.tab", name);
+  const hash = name === "worker" && wvAgent ? "#worker/" + encodeURIComponent(wvAgent) : "#" + name;
+  if (location.hash !== hash) history.replaceState(null, "", hash);
+  document.body.classList.toggle("deskview", name === "desk" || name === "worker");
   document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.dataset.tab === name));
   document.querySelectorAll(".panel").forEach(p => p.classList.toggle("on", p.id === "p-" + name));
-  if (name === "rooms") $("compose").focus();
+  document.querySelectorAll("#more-menu [data-go]").forEach(b => b.classList.toggle("on", b.dataset.go === name));
+  closeMenu();
+  if (name === "rooms" && !matchMedia("(max-width: 720px)").matches) $("compose").focus();
   if (name === "people") loadPeople();
+  if (name === "worker") loadSteps();
 }
+function closeMenu() { $("more-menu").hidden = true; $("more-btn").setAttribute("aria-expanded", "false"); }
 
 // The task board: one card per desk, open and doing work first, then the last
 // few closed. Locks sit under it: who holds which phone, place or Sober, until when.
@@ -1489,7 +2105,7 @@ function renderDesks() {
 
 function render() {
   $("db-path").textContent = state.db_path || "";
-  $("signout").style.display = state.login ? "inline" : "none";
+  $("signout").style.display = state.login ? "" : "none";
   $("cli-signin").hidden = !state.cli_login;
 
   const nodes = state.nodes || [];
@@ -1508,15 +2124,24 @@ function render() {
   $("c-inbox").textContent = (state.messages || []).filter(m => m.status === "pending").length;
   $("c-agents").textContent = (state.agents || []).length;
 
-  $("new-room").hidden = $("new-agent").hidden = $("people-tab").hidden = !admin();
+  $("new-room").hidden = $("new-agent").hidden = $("people-tab").hidden = $("go-people").hidden = !admin();
   if (tab === "people" && !admin()) setTab("rooms");
+  $("desk-tab").hidden = $("go-desk").hidden = !deskView();
+  if ((tab === "desk" || tab === "worker") && !deskView()) setTab("rooms");
+  if (wantWorker && deskView()) { const w = wantWorker; wantWorker = null; openWorker(w); return; }
+  $("m-inbox").textContent = $("c-inbox").textContent;
+  $("m-agents").textContent = (state.spawns || []).filter(s => LIVE.has(s.status)).length + " live";
 
+  renderDeskSwitch();
+  if (tab === "desk") renderDesk();
+  if (tab === "worker") renderWorker();
   renderRoomList();
   renderRoom();
   renderInbox();
   renderAgents();
   if (tab === "people") renderPeople();
   ping();
+  $("m-rooms").textContent = $("c-rooms").textContent;
   firstPaint = false;
 }
 
@@ -1529,6 +2154,7 @@ async function tick() {
     return; // server down / hiccup — try again next tick
   }
   render();
+  if (tab === "worker") loadSteps();
 }
 
 // Claude subscription usage beside sign out. The hub caches it for a minute, so
@@ -1556,14 +2182,64 @@ async function usageTick() {
   const codex = cx ? group("Codex", "codex",
     [cx.primary && win(cx.primary.label || "", cx.primary), cx.secondary && win(cx.secondary.label || "", cx.secondary)],
     false, `Codex (ChatGPT plan), as Codex last reported it ${ago(cx.at)} ago`) : "";
-  paint("usage", [claude, codex].filter(Boolean).join('<span class="sep">|</span>'));
+  const m = meters(u);
+  paint("meters", m);
+  paint("menu-usage", m);
 }
 
 document.querySelectorAll(".tab").forEach(t => t.onclick = () => setTab(t.dataset.tab));
 addEventListener("hashchange", () => {
   const want = location.hash.replace("#", "");
-  if (TABS.includes(want) && want !== tab) setTab(want);
+  if (want.startsWith("worker/")) { const w = decodeURIComponent(want.slice(7)); if (w !== wvAgent || tab !== "worker") openWorker(w); return; }
+  if (TABS.includes(want) && want !== tab && want !== "worker") setTab(want);
 });
+$("more-btn").onclick = e => {
+  e.stopPropagation();
+  const m = $("more-menu");
+  m.hidden = !m.hidden;
+  $("more-btn").setAttribute("aria-expanded", String(!m.hidden));
+};
+$("more-menu").onclick = e => e.stopPropagation();
+addEventListener("click", closeMenu);
+addEventListener("keydown", e => { if (e.key === "Escape") closeMenu(); });
+document.querySelectorAll("#more-menu [data-go]").forEach(b => b.onclick = () => setTab(b.dataset.go));
+$("dk-compose").onsubmit = dkSubmit;
+$("dk-text").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); dkSubmit(e); } });
+$("dk-text").addEventListener("input", e => { const t = e.target; t.style.height = ""; t.style.height = Math.min(160, t.scrollHeight) + "px"; });
+$("dk-text").addEventListener("paste", e => {
+  const imgs = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith("image/"));
+  if (!imgs.length) return;
+  e.preventDefault();
+  (async () => { for (const f of imgs) { const b = await shrink(f); dkPending.push({blob: b, name: f.name || "picture", url: URL.createObjectURL(b)}); } renderDkPending(); })();
+});
+$("dk-attach").onclick = () => $("dk-file").click();
+$("dk-file").onchange = async e => {
+  for (const f of [...e.target.files]) {
+    if (!/^image\/(png|jpeg|gif|webp)$/.test(f.type)) continue;
+    const b = await shrink(f);
+    dkPending.push({blob: b, name: (b === f ? f.name : f.name.replace(/\.[^.]*$/, "") + ".jpg") || "picture", url: URL.createObjectURL(b)});
+  }
+  e.target.value = ""; renderDkPending();
+};
+$("dk-pending").onclick = e => {
+  const i = e.target.dataset.drop;
+  if (i === undefined) return;
+  URL.revokeObjectURL(dkPending[i].url); dkPending.splice(Number(i), 1); renderDkPending();
+};
+$("wv-message").onclick = () => { $("wv-msg").hidden = !$("wv-msg").hidden; if (!$("wv-msg").hidden) $("wv-msgtext").focus(); };
+$("wv-msg").onsubmit = async e => {
+  e.preventDefault();
+  const body = $("wv-msgtext").value.trim(), hint = $("wv-hint");
+  if (!body || !wvAgent) return;
+  try {
+    await sendTo(wvAgent, body);
+    $("wv-msgtext").value = ""; $("wv-msg").hidden = true;
+    hint.className = "wv-hint"; hint.textContent = `Sent to ${wvAgent}. It runs after anything already in its queue.`;
+  } catch (err) { hint.className = "wv-hint bad"; hint.textContent = String(err.message || err); }
+  tick();
+};
+$("wv-stop").onclick = () => wvAgent && stopAgent(wvAgent);
+$("wv-reset").onclick = () => wvAgent && resetAgent(wvAgent);
 $("composer").onsubmit = submit;
 $("new-room").onclick = newRoom;
 $("room-form").onsubmit = createRoom;

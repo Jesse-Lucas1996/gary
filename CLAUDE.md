@@ -162,7 +162,12 @@ Each person (Jesse, Nick) has a **desk**: an orchestrator plus workers, set with
   invariant 4 and reply gating are unchanged.
 - **Tasks** are rows (desk, from, assignee, status open|doing|done|cancelled,
   result); `task new` also sends the assignee an ordinary message with the id. The
-  dashboard shows a board per desk.
+  dashboard opens on a desk home: chat with `orch-<desk>` in channel
+  `orch-<desk>`, worker cards (agents with that desk, role not orchestrator), the
+  task board and the shared strip (locks and shared agents). An admin lands on
+  desk jesse, a user named after a desk on that desk; the switch views the other.
+  Tapping a worker opens its worker view (step feed from `/v1/steps`). The older
+  tabs (rooms, inbox, agents, people) sit behind the More menu. Guests get no desk.
 - **Locks** are advisory, one holder, with a TTL; expired locks are free. Only the
   holder unlocks (`--force` for the operator).
 
