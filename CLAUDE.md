@@ -78,6 +78,12 @@ gary spawns                                   list spawns and their status
 gary stop <agent>                             wind an agent down after its current turn
 gary reset <agent>                            fresh claude session from its next message
 
+gary register <name> --owner <desk> --role <role>   put an agent on a desk (jesse|nick|shared) with a job
+gary send ... --urgent | --replaces <id>      jump the normal queue / swap out your own pending message
+gary retract <id> --from <me>                 cancel your own message before it is read
+gary task new|status|list|show                tasks on a desk's board (see Desks)
+gary lock|unlock|locks                        advisory locks on shared things (phones, DEV place, Sober)
+
 gary dashboard [--addr localhost:4777]        live HTML view, no API
 gary update                                   rebuild+install via go install
 ```
@@ -98,8 +104,9 @@ started as. That is a compatibility guarantee, not an accident.
 
 ## Invariants (do not break these)
 
-1. **FIFO per recipient.** `recv` returns the oldest `pending` message for that
-   agent, ordered by `id`. Never reorder.
+1. **FIFO per recipient, within priority.** `recv` returns the oldest `pending`
+   message for that agent: `--urgent` mail first, then normal mail, each ordered by
+   `id`. Never reorder within a priority.
 2. **Atomic dequeue + auto-ack.** `recv` selects and marks the message `acked` in
    a single transaction, so two concurrent receivers never get the same message
    and there is no separate acknowledgement step.
@@ -136,10 +143,34 @@ started as. That is a compatibility guarantee, not an accident.
     without it two spawned agents volley until someone kills them. See Reply
     gating.
 
+## Desks
+
+Each person (Jesse, Nick) has a **desk**: an orchestrator plus workers, set with
+`register --owner <desk> --role <role>`. `shared` (or no desk) is everyone's.
+
+- **Desk guard.** `send` from an agent on one desk to an agent on a different,
+  non-shared desk is rejected (`ErrGuard`), so one person's agents never tie up the
+  other's. Dashboard users, shared and unowned agents are never blocked; channel
+  posts are not guarded. Agents with no desk behave exactly as before.
+- **Queue control.** `--urgent` is dequeued before normal mail (FIFO within each
+  priority). `retract` marks your own pending message `retracted` (never
+  delivered); `send --replaces <id>` does that and enqueues the new one atomically.
+  `list` shows each agent's pending count.
+- **Folding.** The node may hand one turn a short run (up to `maxBatch`) of
+  consecutive pending mail from the same sender and channel, none expecting a
+  reply. All are acked together as the turn starts, exactly as one message is, so
+  invariant 4 and reply gating are unchanged.
+- **Tasks** are rows (desk, from, assignee, status open|doing|done|cancelled,
+  result); `task new` also sends the assignee an ordinary message with the id. The
+  dashboard shows a board per desk.
+- **Locks** are advisory, one holder, with a TTL; expired locks are free. Only the
+  holder unlocks (`--force` for the operator).
+
 ## Message lifecycle
 
 ```
 pending  ── recv (auto-ack) ──▶ acked
+   └──── retract / --replaces ──▶ retracted
 ```
 
 - `send` → `pending`
