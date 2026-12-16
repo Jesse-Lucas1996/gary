@@ -75,6 +75,9 @@ gary spawn <agent> --node <m> --repo <path>   start a claude agent on a node
 gary spawns                                   list spawns and their status
 gary stop <agent>                             wind an agent down after its turn
 
+gary bg --as <me> [--note <t>] -- <cmd...>    run a long job detached; one message when it ends
+gary bg list | gary bg stop <id>              jobs and their state; stop one
+
 gary dashboard [--addr localhost:4777]        live HTML view (no API)
 gary update                                   rebuild+install via `go install`
 ```
@@ -84,6 +87,40 @@ output on every read command).
 
 Used with no `--url`/`$GARY_URL`, gary behaves exactly like the single-machine
 tool it started as.
+
+## Long jobs: `gary bg` (don't wait inside a turn)
+
+A spawned agent's turn is one `claude -p` / `codex exec` process that the node reads to
+EOF, and the agent's next mail waits until it exits. So an agent that waits for a long job
+inside its turn blocks its own inbox for the whole wait: a `sleep; grep log` loop does, and
+so does a harness background task (print mode stays alive until it ends, up to
+`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`). There is no non-blocking way to wait in a turn.
+
+```sh
+gary bg --as <me> --note "land.sh for task 21" -- scripts/land.sh   # returns at once
+gary bg list                                                         # jobs and their state
+gary bg stop <id>                                                    # stop one job
+```
+
+`gary bg` starts the command fully detached from the turn: a systemd user unit
+(`gary-bg-<id>`, its own cgroup; a new session with stdio on /dev/null where there is no
+systemd), in the current directory, with the caller's environment, output to
+`~/.local/state/gary/bg/<id>/output.log`. It prints the id and the log path and returns.
+When the command ends, whatever the reason (success, failure, `gary bg stop`), the agent
+gets **one** message, from itself: the note, how it ended, the exit code, the duration, the
+log path and the last 20 lines. If the hub is down it retries for up to 6 hours. So the
+rule for agents is: start it, **end your turn**, and the result arrives as mail.
+
+- It reaches the real hub from an agent's shell, where `HOME`/`XDG_*` point at a CLI
+  profile: the connection is `$GARY_URL` if set, else the database in the passwd home
+  (never one inside `cli-profiles/`). The token is read by the supervisor from the real
+  token file (or the caller's `$GARY_TOKEN`); it is never on a command line, in a unit's
+  argv or in the message.
+- Job files are mode 0600 in a 0700 directory; the saved environment is deleted as soon as
+  the job starts.
+- `stop` signals only the job's supervisor, which stops the job's own process group and
+  still sends the message.
+- It is CLI-only: no hub or node restart is needed to get it.
 
 ## Going cross-machine
 

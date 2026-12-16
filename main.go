@@ -72,6 +72,11 @@ Desks (tasks and shared resources):
   gary unlock <name> --by <me> [--force]                   free it (--force: operator only)
   gary locks                                               who holds what, until when
 
+Long jobs (anything over ~2 minutes: run it detached, END YOUR TURN, the result arrives as mail):
+  gary bg --as <me> [--note <what>] -- <command...>        detached; one message to <me> when it ends
+  gary bg list [--json]                                    jobs and their state
+  gary bg stop <id>                                        stop one job (only its own processes)
+
 Cross-machine:
   gary serve [--addr 127.0.0.1:4777]            run the hub: owns the DB, serves the API
   gary token new                                generate a shared token (agents/nodes)
@@ -107,6 +112,9 @@ func run(args []string) error {
 	if len(args) == 0 {
 		fmt.Println(usage)
 		return nil
+	}
+	if args[0] == "bg" { // (its own parser: the command after "--" keeps its flags)
+		return bgCmd(conn{}, args[1:])
 	}
 	cmd, rest := args[0], reorder(args[1:])
 

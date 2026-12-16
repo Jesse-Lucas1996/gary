@@ -84,6 +84,9 @@ gary retract <id> --from <me>                 cancel your own message before it 
 gary task new|status|list|show                tasks on a desk's board (see Desks)
 gary lock|unlock|locks                        advisory locks on shared things (phones, DEV place, Sober)
 
+gary bg --as <me> [--note <t>] -- <cmd...>    long job detached from the turn; one message when it ends
+gary bg list | gary bg stop <id>              see Long jobs
+
 gary dashboard [--addr localhost:4777]        live HTML view, no API
 gary update                                   rebuild+install via go install
 ```
@@ -254,6 +257,21 @@ agents still remembered it would not be a fresh start.
 
 A requeued spawn keeps its `session_id`, so a node that re-claims an agent after
 a restart resumes its conversation rather than starting over.
+
+### Long jobs (`gary bg`)
+
+A turn is read to EOF (`readStream`) and the next mail waits for the process to exit, so
+an agent waiting on a long job inside its turn blocks its own inbox (a sleep loop, or a
+harness background task that keeps print mode alive). `gary bg` (bg.go) is the way out,
+and it is CLI-only by design: no hub or node change, nothing to restart. It runs the
+command in its own systemd user unit (or a new session with /dev/null stdio), so no pipe
+or child keeps the turn's process open, and its supervisor (`gary bg _run <id>`) sends
+the agent one ordinary message when the command ends: from the agent to itself,
+`expects_reply = false`, so invariant 10 holds and it costs exactly one turn. The
+supervisor resolves the hub from the passwd home or `$GARY_URL`, never a CLI profile,
+and reads the token itself: no secret goes on an argv, in a unit or in the message.
+This does not cross invariant 9: it is something an agent runs in its own shell, not a
+command carried over the wire to a node.
 
 ## Reply gating (the loop breaker)
 
