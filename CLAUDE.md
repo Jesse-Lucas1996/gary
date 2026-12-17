@@ -623,8 +623,8 @@ needs a network or a credential. What the suite must keep covering:
   else exempted.
 - **Read marks** — a person's highest read post per channel, kept per login and
   only ever moving up: two sessions of one login see each other's reading, a
-  second login doesn't, a guest can't write one, and one chime per post across a
-  login's devices (`/api/read`, `/api/sound`, `read` in `/api/state`).
+  second login doesn't, a guest can't write one (`/api/read`, `read` in `/api/state`). Chimes are
+  per device, never claimed through the hub.
 - **Migration** — opening a database written by an older schema, preserving ids
   and FIFO order, defaulting the added columns, gaining the channel tables, and
   staying idempotent when `migrate()` runs again.

@@ -82,14 +82,7 @@ func TestReadMarksSyncAcrossOneLoginsSessions(t *testing.T) {
 	if m, _ := s.ReadMarks("nick"); len(m) != 0 {
 		t.Fatalf("guest marks stored: %v", m)
 	}
-	// One chime per post across a login's devices.
-	var first struct{ First bool }
-	postJSON(t, phone, srv.URL+"/api/sound", map[string]any{"id": 12}, &first)
-	var second struct{ First bool }
-	postJSON(t, laptop, srv.URL+"/api/sound", map[string]any{"id": 12}, &second)
-	var theirs struct{ First bool }
-	postJSON(t, other, srv.URL+"/api/sound", map[string]any{"id": 12}, &theirs)
-	if !first.First || second.First || !theirs.First {
-		t.Fatalf("chime claims: phone %v laptop %v other login %v, want true false true", first.First, second.First, theirs.First)
+	if code := postJSON(t, phone, srv.URL+"/api/sound", map[string]any{"id": 12}, nil); code == http.StatusOK {
+		t.Fatalf("/api/sound is gone (orch-jesse, #201 review): every device chimes for itself")
 	}
 }

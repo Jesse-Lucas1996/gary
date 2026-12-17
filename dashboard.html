@@ -1022,8 +1022,9 @@ addEventListener("pointerdown", () => {
 
 // Sound and pop-ups are only for orchestrators (Jesse, 2026-12-17: "the notification sound should only be for when
 // the orchestrators have gone off"): a post by an agent whose role is orchestrator, in a room the signed-in person is
-// in. It chimes whether or not that chat is on screen, once per post across the login's devices (api/sound: the
-// first device to claim it plays); its pop-up shows only while the page is hidden. Every other post (studio-daily,
+// in. It chimes whether or not that chat is on screen, once per post on every open device (not shared across devices:
+// a tab left open elsewhere, or one whose sound isn't unlocked, must never silence the phone); its pop-up shows only
+// while the page is hidden. Every other post (studio-daily,
 // a direct room, workers) only raises the unread numbers, silently. The tab title never carries a number.
 let lastSoundTop = null;
 function orchestrators() {
@@ -1051,10 +1052,7 @@ function ping() {
   // Never on first load: only posts newer than the newest one already here.
   if (lastSoundTop !== null && top > lastSoundTop) {
     const newest = loud.find(p => p.id === top);
-    const claim = state.guest ? Promise.resolve(true)
-      : fetch("api/sound", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id: top})})
-        .then(r => r.ok ? r.json().then(o => o.first) : true).catch(() => true); // hub silent: chime anyway
-    claim.then(first => { if (first) blip(); });
+    blip();
     const unread = fresh.some(p => p.id === top);
     if (unread && document.visibilityState !== "visible" && "Notification" in window && Notification.permission === "granted") {
       const opts = {body: newest.body.slice(0, 200), tag: "gary-" + newest.channel, icon: "icon-192.png"};

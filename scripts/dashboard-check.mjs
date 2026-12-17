@@ -1,7 +1,7 @@
 // Scripted browser check of the dashboard against a throwaway hub (scripts/dashboard-check.sh starts it, with the
 // logins admin and nick, the orchestrator orch-jesse in #orch-jesse with admin, and the worker opus-9 in #other).
 //   1. Unread, sync and sound, with admin signed in on a "phone" and a "laptop" and nick on a third browser:
-//      an orchestrator post counts 1 everywhere and chimes once across admin's two devices (never for nick, who
+//      an orchestrator post counts 1 everywhere and chimes once on each of admin's two devices (never for nick, who
 //      isn't in the room); reading it on the phone's desk home clears the laptop too (count, badge, pop-up), never
 //      nick's; with the page hidden it stays unread and pops up; a worker's post only counts, silently; the tab
 //      title never shows a number.
@@ -85,7 +85,7 @@ const go = (page, hash) => page.evaluate(h => (location.hash = h), hash);
   check("an orchestrator post counts 1 on both of admin's devices", p.unread === 1 && l.unread === 1, [p.unread, l.unread]);
   check("app badge 1", p.badge === 1 && l.badge === 1, [p.badge, l.badge]);
   check("the tab title never shows a number", p.title === "gary dashboard" && l.title === "gary dashboard", [p.title, l.title]);
-  check("one chime across admin's two devices", p.beeps + l.beeps === 1, [p.beeps, l.beeps]);
+  check("one chime on each of admin's devices (chimes are per device)", p.beeps === 1 && l.beeps === 1, [p.beeps, l.beeps]);
   check("no chime for nick, who isn't in the room", n.beeps === 0, n.beeps);
   check("nick counts it too (unread is every room)", n.unread === 1, n.unread);
   check("no pop-up while the pages are visible", p.notes.length + l.notes.length === 0, [p.notes, l.notes]);
@@ -97,11 +97,11 @@ const go = (page, hash) => page.evaluate(h => (location.hash = h), hash);
   check("and the laptop syncs: 0 and badge cleared", l.unread === 0 && l.badge === 0, [l.unread, l.badge]);
   check("nick's count is his own: still 1", n.unread === 1, n.unread);
 
-  const beeps0 = p.beeps + l.beeps;
+  const pb0 = p.beeps, lb0 = l.beeps;
   post("orch-jesse", "orch-jesse", "second, while the phone shows the chat");
   await settle();
   p = await view(phone); l = await view(laptop);
-  check("an orchestrator post in the chat on screen still chimes, once", p.beeps + l.beeps === beeps0 + 1, [p.beeps, l.beeps]);
+  check("an orchestrator post in the chat on screen still chimes, once per device", p.beeps === pb0 + 1 && l.beeps === lb0 + 1, [p.beeps, l.beeps]);
   check("and is read at once (phone and laptop 0)", p.unread === 0 && l.unread === 0, [p.unread, l.unread]);
 
   await laptop.evaluate(() => window.__hide(true));
