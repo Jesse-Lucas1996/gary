@@ -574,6 +574,10 @@ runs on linux, darwin, freebsd and windows across amd64/arm64/arm:
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o gary .
 ```
 
+`scripts/dashboard-check.sh` is a scripted browser check of `dashboard.html` (unread counts on the desk home,
+notifications, usage numbers) against a throwaway hub on a temp DB and temp HOME. It needs Node 20+ and
+Playwright: `NODE=<node 20+> NODE_PATH=<dir holding node_modules/playwright> scripts/dashboard-check.sh [shot dir]`.
+
 Tests run against a temp-file DB (`t.TempDir()`), never the real store. Node
 tests run against a stub `--claude-bin` script, never a real model, and no test
 needs a network or a credential. What the suite must keep covering:

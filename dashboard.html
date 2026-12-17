@@ -343,6 +343,8 @@
   .meter.model .bar i { background: #ff7ce0; }
   .meter.hot .bar i { background: var(--red); }
   .meter.stale { opacity: .55; }
+  .meter .pct { color: var(--text, #e8e8f0); font-weight: 600; margin-left: .3em; font-variant-numeric: tabular-nums; }
+  .meter.hot .pct { color: var(--red); }
   .morebtn { background: none; border: 1px solid var(--line); color: var(--dim); border-radius: 10px; padding: .3rem .6rem;
     cursor: pointer; font-size: .82rem; }
   .morebtn:hover { color: var(--text); border-color: #3b3b47; }
@@ -485,6 +487,11 @@
     border-radius: 8px; padding: .55rem .7rem; max-height: 14rem; overflow-y: auto; }
   dialog.dk-task .times { font-size: .78rem; color: var(--dim); }
 
+  /* a phone held sideways is wider than 720 but its header has no room for the meters: they go in More, as upright */
+  @media (max-width: 1000px) and (max-height: 500px) {
+    .meters { display: none; }
+    .moremenu .menu-usage { display: flex; }
+  }
   @media (max-width: 1100px) { .dk-locks { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (max-width: 720px) {
     .dk { display: flex; flex-direction: column; padding: 12px; gap: 12px; }
@@ -925,10 +932,34 @@ function unreadIn(channel) {
   return roomPosts(channel).filter(p => p.id > since && p.from !== state.me).length;
 }
 
+// The rooms whose posts are on screen right now: the open room on the Rooms tab (on a phone only once it is
+// opened, not the list), and the orchestrator's chat on a desk home.
+function onScreen() {
+  const out = [];
+  if (tab === "rooms" && room && (roomOpen || !matchMedia("(max-width: 720px)").matches)) out.push(room);
+  if (tab === "desk" && deskView() && curDesk()) {
+    const orch = "orch-" + curDesk();
+    if ((state.channels || []).some(c => c.name === orch)) out.push(orch);
+  }
+  return out;
+}
+
+// A room counts as read only when its posts are on screen and the page is visible. Reading it also closes the
+// phone/desktop notifications already shown for it.
 function markRead() {
-  if (!room || tab !== "rooms" || document.visibilityState !== "visible") return;
-  const top = Math.max(0, ...roomPosts(room).map(p => p.id));
-  if (top > (lastRead[room] ?? 0)) { lastRead[room] = top; saveRead(); }
+  if (document.visibilityState !== "visible") return;
+  for (const ch of onScreen()) {
+    const top = Math.max(0, ...roomPosts(ch).map(p => p.id));
+    if (top > (lastRead[ch] ?? 0)) { lastRead[ch] = top; saveRead(); closeNotes(ch); }
+  }
+}
+const shownNotes = new Map(); // tag -> Notification made without a service worker
+function closeNotes(channel) {
+  const tag = "gary-" + channel;
+  shownNotes.get(tag)?.close();
+  shownNotes.delete(tag);
+  if (navigator.serviceWorker) navigator.serviceWorker.getRegistration()
+    .then(r => r && r.getNotifications({tag})).then(ns => (ns || []).forEach(n => n.close())).catch(() => {});
 }
 
 // A short two-tone blip, synthesised so there is no audio file to serve.
@@ -978,9 +1009,9 @@ function ping() {
     if (document.visibilityState !== "visible" && "Notification" in window && Notification.permission === "granted") {
       const opts = {body: newest.body.slice(0, 200), tag: "gary-" + newest.channel, icon: "icon-192.png"};
       const title = `${newest.from} in #${newest.channel}`;
-      if (navigator.serviceWorker) navigator.serviceWorker.ready.then(r => r.showNotification(title, opts))
-        .catch(() => new Notification(title, opts));
-      else new Notification(title, opts);
+      const plain = () => shownNotes.set(opts.tag, new Notification(title, opts));
+      if (navigator.serviceWorker) navigator.serviceWorker.ready.then(r => r.showNotification(title, opts)).catch(plain);
+      else plain();
     }
   }
   lastUnreadTop = Math.max(top, lastUnreadTop ?? 0);
@@ -2041,20 +2072,28 @@ async function dkSubmit(e) {
 // Usage as small meters in the header, and as the same in the More menu on phones.
 function meters(u) {
   const out = [];
-  const add = (label, w, cls) => {
+  // How old a reading is, shown beside its number once it is stale (Claude: the hub says so; Codex: its own report
+  // over 10 minutes old).
+  const age = at => at ? shortDur(Date.now() / 1000 - Date.parse(at) / 1000) + " ago" : "";
+  const add = (label, w, cls, stale, at) => {
     if (!w || w.percent == null) return;
+    const pct = Math.round(w.percent);
     const left = w.resets_at ? shortDur(Date.parse(w.resets_at) / 1000 - Date.now() / 1000) : "";
-    out.push(`<div class="meter ${cls}${w.percent >= 80 ? " hot" : ""}${u.stale && cls !== "codex" ? " stale" : ""}" title="${esc(label)}: ${Math.round(w.percent)}%${left ? ", resets in " + left : ""}">${esc(label)}
+    const old = stale ? age(at) : "";
+    out.push(`<div class="meter ${cls}${w.percent >= 80 ? " hot" : ""}${stale ? " stale" : ""}" title="${esc(label)}: ${pct}%${
+      left ? ", resets in " + left : ""}${old ? ", as of " + old : ""}">${esc(label)}<span class="pct">${pct}%</span>${
+      old ? `<span class="age">, ${esc(old)}</span>` : ""}
       <div class="bar"><i style="width:${Math.min(100, Math.max(2, w.percent))}%"></i></div></div>`);
   };
   if (!u.error) {
-    add("Claude 5h", u.five_hour, "");
-    add("Claude week", u.seven_day, "");
-    for (const m of u.models || []) add(m.label + " week", m, "model");
+    add("Claude 5h", u.five_hour, "", u.stale, u.at);
+    add("Claude week", u.seven_day, "", u.stale, u.at);
+    for (const m of u.models || []) add(m.label + " week", m, "model", u.stale, u.at);
   }
   if (u.codex) {
-    if (u.codex.primary) add("Codex " + (u.codex.primary.label || ""), u.codex.primary, "codex");
-    if (u.codex.secondary) add("Codex " + (u.codex.secondary.label || ""), u.codex.secondary, "codex");
+    const cx = u.codex, old = cx.at && Date.now() - Date.parse(cx.at) > 10 * 60 * 1000;
+    if (cx.primary) add("Codex " + (cx.primary.label || ""), cx.primary, "codex", old, cx.at);
+    if (cx.secondary) add("Codex " + (cx.secondary.label || ""), cx.secondary, "codex", old, cx.at);
   }
   return out.join("");
 }
@@ -2074,6 +2113,7 @@ function setTab(name) {
   if (name === "rooms" && !matchMedia("(max-width: 720px)").matches) $("compose").focus();
   if (name === "people") loadPeople();
   if (name === "worker") loadSteps();
+  if (state.me && lastRead) { markRead(); ping(); } // a room that just came on screen counts as read now
 }
 function closeMenu() { $("more-menu").hidden = true; $("more-btn").setAttribute("aria-expanded", "false"); }
 
