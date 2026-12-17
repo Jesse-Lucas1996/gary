@@ -666,6 +666,7 @@ func registerDashboard(mux *http.ServeMux, s *Store, o serveOpts) {
 		w.Write(dashboardHTML)
 	})
 	registerUsage(mux)
+	registerReadMarks(mux, s, o)
 	mux.HandleFunc("/api/state", func(w http.ResponseWriter, r *http.Request) {
 		agents, err := s.List()
 		if err != nil {
@@ -710,6 +711,13 @@ func registerDashboard(mux *http.ServeMux, s *Store, o serveOpts) {
 			me = "dashboard"
 		}
 		path := dbPath
+		var read map[string]int64 // this login's read marks, for the page to sync with (guests keep theirs locally)
+		if !guest {
+			if read, err = s.ReadMarks(me); err != nil {
+				http.Error(w, err.Error(), 500)
+				return
+			}
+		}
 		if guest {
 			channels, msgs, agents, spawns = guestView(me, channels, msgs, agents, spawns)
 			tasks, locks, path = nil, nil, "" // the board is the operators' business
@@ -728,7 +736,7 @@ func registerDashboard(mux *http.ServeMux, s *Store, o serveOpts) {
 		json.NewEncoder(w).Encode(map[string]any{
 			"agents": nilAsEmpty(agents), "messages": nilAsEmpty(msgs),
 			"nodes": nilAsEmpty(nodes), "spawns": nilAsEmpty(spawns),
-			"channels": nilAsEmpty(channels), "me": me, "guest": guest,
+			"channels": nilAsEmpty(channels), "me": me, "guest": guest, "read": read,
 			"tasks": nilAsEmpty(tasks), "locks": nilAsEmpty(locks),
 			"db_path": path, "api": api, "login": !o.users.empty(), "stale_after": int64(3 * heartbeatEvery / time.Second),
 			"cli_login":        o.cliLogin.available(o, r),

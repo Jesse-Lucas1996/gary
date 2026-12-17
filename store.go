@@ -246,6 +246,10 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("steps schema: %w", err)
 	}
+	if _, err := db.Exec(readMarksSchema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("read marks schema: %w", err)
+	}
 	if err := migrate(db); err != nil {
 		db.Close()
 		return nil, err

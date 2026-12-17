@@ -1,21 +1,25 @@
-// Scripted browser check of the dashboard against a throwaway hub (scripts/dashboard-check.sh starts it).
-//   1. Unread: a new post in orch-jesse counts 1 (title, app badge); opening Jesse's desk home, where that chat is
-//      shown, reads it (count 0, badge cleared, its notification closed); with the page hidden it stays 1, and
-//      no beep for a post in the chat that is open in front of you. A room nobody opened still counts.
-//   2. Usage: screenshots of the header (desktop) and the More menu (landscape phone) with the numbers.
-// Env: GARY_URL, GARY_TOKEN, GARY_BIN, OUT (screenshot dir). Needs playwright (NODE_PATH).
+// Scripted browser check of the dashboard against a throwaway hub (scripts/dashboard-check.sh starts it, with the
+// logins admin and nick, the orchestrator orch-jesse in #orch-jesse with admin, and the worker opus-9 in #other).
+//   1. Unread, sync and sound, with admin signed in on a "phone" and a "laptop" and nick on a third browser:
+//      an orchestrator post counts 1 everywhere and chimes once across admin's two devices (never for nick, who
+//      isn't in the room); reading it on the phone's desk home clears the laptop too (count, badge, pop-up), never
+//      nick's; with the page hidden it stays unread and pops up; a worker's post only counts, silently; the tab
+//      title never shows a number.
+//   2. Usage: the numbers beside the meters, header (desktop) and More menu (landscape phone), with screenshots.
+// Env: GARY_URL, GARY_BIN, OUT (screenshot dir). Needs playwright (NODE_PATH) and Node 20+.
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 const { chromium } = createRequire(import.meta.url)("playwright"); // CommonJS lookup, so NODE_PATH works
 
-const url = process.env.GARY_URL, token = process.env.GARY_TOKEN, bin = process.env.GARY_BIN, out = process.env.OUT;
+const url = process.env.GARY_URL, bin = process.env.GARY_BIN, out = process.env.OUT;
 let failures = 0;
 const check = (label, ok, got) => {
   console.log(`${ok ? "PASS" : "FAIL"} ${label}${got !== undefined ? ` (${JSON.stringify(got)})` : ""}`);
   if (!ok) failures++;
 };
-const post = (room, body) => execFileSync(bin, ["post", room, "--from", "orch-jesse", body], { env: process.env });
+const post = (room, from, body) => execFileSync(bin, ["post", room, "--from", from, body], { env: process.env });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const settle = () => sleep(2500); // the dashboard polls every second; the other device needs a poll after the read
 
 const browser = await chromium.launch();
 const usage = {
@@ -25,11 +29,13 @@ const usage = {
   codex: { at: new Date().toISOString(), primary: { label: "5h", percent: 12 }, secondary: { label: "week", percent: 53 } },
 };
 
-async function open(viewport, hash) {
-  const ctx = await browser.newContext({ viewport, extraHTTPHeaders: { Authorization: "Bearer " + token } });
+async function open(user, viewport, hash) {
+  const ctx = await browser.newContext({ viewport });
+  const login = await ctx.request.post(url + "/login", { form: { username: user, password: user + "-password-1" } });
+  if (login.status() >= 400) throw new Error(`login ${user}: ${login.status()}`);
   await ctx.route("**/api/usage", r => r.fulfill({ contentType: "application/json", body: JSON.stringify(usage) }));
   await ctx.addInitScript(() => {
-    // Record the app badge, notifications and beeps; let the test hide and show the page.
+    // Record the app badge, pop-ups and chimes; let the test hide and show the page.
     window.__badge = [];
     navigator.setAppBadge = n => (window.__badge.push(n), Promise.resolve());
     navigator.clearAppBadge = () => (window.__badge.push(0), Promise.resolve());
@@ -57,51 +63,73 @@ async function open(viewport, hash) {
   await sleep(1500);
   return { ctx, page };
 }
-const title = page => page.evaluate(() => document.title);
-const badge = page => page.evaluate(() => window.__badge.at(-1));
-const settle = () => sleep(1800); // the dashboard polls every second
+// What a device shows: the in-page unread number (the Rooms count, "hot" when it is unread), the badge, the title.
+const view = page => page.evaluate(() => ({
+  unread: document.getElementById("c-rooms").classList.contains("hot") ? +document.getElementById("c-rooms").textContent : 0,
+  badge: window.__badge.at(-1) ?? 0, title: document.title, beeps: window.__beeps,
+  notes: window.__notes.map(n => ({ tag: n.tag, closed: n.closed })),
+}));
+const go = (page, hash) => page.evaluate(h => (location.hash = h), hash);
 
-// 1) unread
+// 1) unread, sync, sound
 {
-  const { ctx, page } = await open({ width: 1280, height: 800 }, "#agents");
-  check("nothing unread at first", (await title(page)) === "gary dashboard", await title(page));
-  post("orch-jesse", "first: are you there?");
-  await settle();
-  check("a new post in orch-jesse counts 1", (await title(page)) === "(1) gary dashboard", await title(page));
-  check("app badge 1", (await badge(page)) === 1, await badge(page));
+  const phone = (await open("admin", { width: 844, height: 390 }, "#agents")).page;
+  const laptop = (await open("admin", { width: 1280, height: 800 }, "#agents")).page;
+  const nick = (await open("nick", { width: 1280, height: 800 }, "#agents")).page;
+  let p = await view(phone), l = await view(laptop), n = await view(nick);
+  check("nothing unread at first", p.unread === 0 && l.unread === 0 && n.unread === 0, [p.unread, l.unread, n.unread]);
 
-  await page.evaluate(() => (location.hash = "#desk"));
+  post("orch-jesse", "orch-jesse", "first: are you there?");
   await settle();
-  check("opened on Jesse's desk home: count 0", (await title(page)) === "gary dashboard", await title(page));
-  check("app badge cleared", (await badge(page)) === 0, await badge(page));
+  p = await view(phone); l = await view(laptop); n = await view(nick);
+  check("an orchestrator post counts 1 on both of admin's devices", p.unread === 1 && l.unread === 1, [p.unread, l.unread]);
+  check("app badge 1", p.badge === 1 && l.badge === 1, [p.badge, l.badge]);
+  check("the tab title never shows a number", p.title === "gary dashboard" && l.title === "gary dashboard", [p.title, l.title]);
+  check("one chime across admin's two devices", p.beeps + l.beeps === 1, [p.beeps, l.beeps]);
+  check("no chime for nick, who isn't in the room", n.beeps === 0, n.beeps);
+  check("nick counts it too (unread is every room)", n.unread === 1, n.unread);
+  check("no pop-up while the pages are visible", p.notes.length + l.notes.length === 0, [p.notes, l.notes]);
 
-  const beeps0 = await page.evaluate(() => window.__beeps);
-  post("orch-jesse", "second, while you read the desk");
+  await go(phone, "#desk");
   await settle();
-  check("a post in the chat in front of you: no count", (await title(page)) === "gary dashboard", await title(page));
-  check("and no beep", (await page.evaluate(() => window.__beeps)) === beeps0, await page.evaluate(() => window.__beeps));
+  p = await view(phone); l = await view(laptop); n = await view(nick);
+  check("read on the phone's desk home: phone 0", p.unread === 0 && p.badge === 0, [p.unread, p.badge]);
+  check("and the laptop syncs: 0 and badge cleared", l.unread === 0 && l.badge === 0, [l.unread, l.badge]);
+  check("nick's count is his own: still 1", n.unread === 1, n.unread);
 
-  await page.evaluate(() => window.__hide(true));
-  post("orch-jesse", "third, page hidden");
+  const beeps0 = p.beeps + l.beeps;
+  post("orch-jesse", "orch-jesse", "second, while the phone shows the chat");
   await settle();
-  check("page hidden: the post stays unread", (await title(page)) === "(1) gary dashboard", await title(page));
-  const notes = await page.evaluate(() => window.__notes.map(n => ({ tag: n.tag, closed: n.closed })));
-  check("a notification was shown for it", notes.some(n => n.tag === "gary-orch-jesse" && !n.closed), notes);
-  await page.evaluate(() => window.__hide(false));
-  await settle();
-  check("page shown again on the desk: count 0", (await title(page)) === "gary dashboard", await title(page));
-  const closed = await page.evaluate(() => window.__notes.filter(n => n.tag === "gary-orch-jesse").every(n => n.closed));
-  check("its notification is closed once read", closed);
+  p = await view(phone); l = await view(laptop);
+  check("an orchestrator post in the chat on screen still chimes, once", p.beeps + l.beeps === beeps0 + 1, [p.beeps, l.beeps]);
+  check("and is read at once (phone and laptop 0)", p.unread === 0 && l.unread === 0, [p.unread, l.unread]);
 
-  post("other", "a room nobody opened");
+  await laptop.evaluate(() => window.__hide(true));
+  await phone.evaluate(() => window.__hide(true));
+  post("orch-jesse", "orch-jesse", "third, both pages hidden");
   await settle();
-  check("a post in a room not opened still counts", (await title(page)) === "(1) gary dashboard", await title(page));
-  await ctx.close();
+  p = await view(phone); l = await view(laptop);
+  check("pages hidden: it stays unread", p.unread === 1 && l.unread === 1, [p.unread, l.unread]);
+  check("a pop-up shows on the hidden pages", l.notes.some(x => x.tag === "gary-orch-jesse" && !x.closed), l.notes);
+  await phone.evaluate(() => window.__hide(false)); // Jesse picks up the phone, which is on the desk home
+  await settle();
+  p = await view(phone); l = await view(laptop);
+  check("read on the phone: the hidden laptop's count goes to 0", p.unread === 0 && l.unread === 0, [p.unread, l.unread]);
+  check("and the laptop's pop-up is closed", l.notes.filter(x => x.tag === "gary-orch-jesse").every(x => x.closed), l.notes);
+
+  const before = (await view(phone)).beeps + (await view(laptop)).beeps, notes0 = l.notes.length;
+  post("other", "opus-9", "a worker's post in a room not opened");
+  await settle();
+  p = await view(phone); l = await view(laptop);
+  check("a worker's post counts 1", p.unread === 1 && l.unread === 1, [p.unread, l.unread]);
+  check("silently: no chime", p.beeps + l.beeps === before, [p.beeps, l.beeps]);
+  check("and no pop-up on the hidden laptop", l.notes.length === notes0, l.notes);
+  check("the title still has no number", l.title === "gary dashboard", l.title);
 }
 
 // 2) usage numbers
 {
-  const { ctx, page } = await open({ width: 1440, height: 900 }, "#desk");
+  const { ctx, page } = await open("admin", { width: 1440, height: 900 }, "#desk");
   const text = await page.evaluate(() => document.getElementById("meters").innerText.replace(/\s+/g, " "));
   check("header shows 'Claude week 83%' with its age", /Claude week ?83%, 12m ago/.test(text), text);
   check("header shows the 5h number", /Claude 5h ?41%/.test(text), text);
@@ -113,7 +141,7 @@ const settle = () => sleep(1800); // the dashboard polls every second
   await ctx.close();
 }
 {
-  const { ctx, page } = await open({ width: 844, height: 390 }, "#desk");
+  const { ctx, page } = await open("admin", { width: 844, height: 390 }, "#desk");
   const visible = await page.evaluate(() => getComputedStyle(document.getElementById("meters")).display);
   await page.click("#more-btn");
   await sleep(300);

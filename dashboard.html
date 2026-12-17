@@ -910,17 +910,19 @@ const LIVE = new Set(["queued", "claimed", "running", "stopping"]);
 
 /* ---------------- unread ---------------- */
 
-// What this browser has read, per room: the highest post id seen there. It is
-// per-device and per-login on purpose — reading on the phone shouldn't clear the
-// laptop, and the hub keeps no read state for people (recv is for agents).
+// What this login has read, per room: the highest post id seen there. The hub keeps it per login (GET in
+// /api/state's "read", POST api/read) and the page takes the higher of the hub's and its own on every poll, so
+// reading on the phone clears the laptop's count, badge and pop-ups; one person's reading never touches another's.
+// localStorage keeps this device's copy for when the hub doesn't answer. Guests keep theirs on the device only.
 let lastRead = null;
 function readKey() { return "gary.read." + state.me; }
 function loadRead() {
   if (lastRead) return;
   try { lastRead = JSON.parse(localStorage.getItem(readKey())) || {}; } catch { lastRead = {}; }
   // A room this browser has never opened starts read, so old history isn't a wall of pings.
+  // A room the hub has a mark for starts from that (read on another device).
   for (const c of state.channels || []) {
-    if (!(c.name in lastRead)) lastRead[c.name] = Math.max(0, ...roomPosts(c.name).map(p => p.id));
+    if (!(c.name in lastRead)) lastRead[c.name] = state.read?.[c.name] ?? Math.max(0, ...roomPosts(c.name).map(p => p.id));
   }
   saveRead();
 }
@@ -950,8 +952,35 @@ function markRead() {
   if (document.visibilityState !== "visible") return;
   for (const ch of onScreen()) {
     const top = Math.max(0, ...roomPosts(ch).map(p => p.id));
-    if (top > (lastRead[ch] ?? 0)) { lastRead[ch] = top; saveRead(); closeNotes(ch); }
+    if (top > (lastRead[ch] ?? 0)) { lastRead[ch] = top; saveRead(); closeNotes(ch); sendRead(ch, top); }
   }
+}
+// Marks this device set by reading that the hub hasn't confirmed yet: sent again on the next polls. (Only real
+// reading is sent, never the "starts read" of a room this device has just met, so a new device can't clear another's.)
+function unsentKey() { return readKey() + ".unsent"; }
+function unsent() { try { return JSON.parse(localStorage.getItem(unsentKey())) || {}; } catch { return {}; } }
+function sendRead(ch, id) {
+  if (state.guest || !id) return;
+  const u = unsent();
+  if (id > (u[ch] ?? 0)) { u[ch] = id; localStorage.setItem(unsentKey(), JSON.stringify(u)); }
+  fetch("api/read", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({channel: ch, id})})
+    .then(r => {
+      if (!r.ok) return;
+      const now = unsent();
+      if ((now[ch] ?? 0) <= id) { delete now[ch]; localStorage.setItem(unsentKey(), JSON.stringify(now)); }
+    }).catch(() => {});
+}
+// Each poll: a mark the hub has higher (read on another device) is taken here, closing this device's pop-ups for
+// it; a mark this device read but the hub never confirmed is sent again.
+function syncRead() {
+  const hub = state.read;
+  if (!hub || state.guest) return;
+  let changed = false;
+  for (const [ch, id] of Object.entries(hub)) {
+    if (id > (lastRead[ch] ?? 0)) { lastRead[ch] = id; changed = true; closeNotes(ch); }
+  }
+  for (const [ch, id] of Object.entries(unsent())) if (id > (hub[ch] ?? 0)) sendRead(ch, id);
+  if (changed) saveRead();
 }
 const shownNotes = new Map(); // tag -> Notification made without a service worker
 function closeNotes(channel) {
@@ -988,7 +1017,15 @@ addEventListener("pointerdown", () => {
   if ("Notification" in window && Notification.permission === "default") Notification.requestPermission();
 }, {once: true});
 
-let lastUnreadTop = null;
+// Sound and pop-ups are only for orchestrators (Jesse, 2026-12-17: "the notification sound should only be for when
+// the orchestrators have gone off"): a post by an agent whose role is orchestrator, in a room the signed-in person is
+// in. It chimes whether or not that chat is on screen, once per post across the login's devices (api/sound: the
+// first device to claim it plays); its pop-up shows only while the page is hidden. Every other post (studio-daily,
+// a direct room, workers) only raises the unread numbers, silently. The tab title never carries a number.
+let lastSoundTop = null;
+function orchestrators() {
+  return new Set((state.agents || []).filter(a => a.role === "orchestrator").map(a => a.name));
+}
 function ping() {
   const fresh = [];
   for (const c of state.channels || []) {
@@ -996,17 +1033,27 @@ function ping() {
     for (const p of roomPosts(c.name)) if (p.id > since && p.from !== state.me) fresh.push({...p, channel: c.name});
   }
   const total = fresh.length;
-  document.title = total ? `(${total}) gary dashboard` : "gary dashboard";
+  document.title = "gary dashboard";
   if (navigator.setAppBadge) (total ? navigator.setAppBadge(total) : navigator.clearAppBadge()).catch(() => {});
   $("c-rooms").textContent = total || (state.channels || []).length;
   $("c-rooms").classList.toggle("hot", total > 0);
 
-  // Ping only for posts newer than anything already pinged, never on first load.
-  const top = Math.max(0, ...fresh.map(p => p.id));
-  if (lastUnreadTop !== null && top > lastUnreadTop) {
-    const newest = fresh.find(p => p.id === top);
-    blip();
-    if (document.visibilityState !== "visible" && "Notification" in window && Notification.permission === "granted") {
+  const orch = orchestrators();
+  const loud = [];
+  for (const c of state.channels || []) {
+    if (!(c.members || []).includes(state.me)) continue;
+    for (const p of roomPosts(c.name)) if (orch.has(p.from) && p.from !== state.me) loud.push({...p, channel: c.name});
+  }
+  const top = Math.max(0, ...loud.map(p => p.id));
+  // Never on first load: only posts newer than the newest one already here.
+  if (lastSoundTop !== null && top > lastSoundTop) {
+    const newest = loud.find(p => p.id === top);
+    const claim = state.guest ? Promise.resolve(true)
+      : fetch("api/sound", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id: top})})
+        .then(r => r.ok ? r.json().then(o => o.first) : true).catch(() => true); // hub silent: chime anyway
+    claim.then(first => { if (first) blip(); });
+    const unread = fresh.some(p => p.id === top);
+    if (unread && document.visibilityState !== "visible" && "Notification" in window && Notification.permission === "granted") {
       const opts = {body: newest.body.slice(0, 200), tag: "gary-" + newest.channel, icon: "icon-192.png"};
       const title = `${newest.from} in #${newest.channel}`;
       const plain = () => shownNotes.set(opts.tag, new Notification(title, opts));
@@ -1014,7 +1061,7 @@ function ping() {
       else plain();
     }
   }
-  lastUnreadTop = Math.max(top, lastUnreadTop ?? 0);
+  lastSoundTop = Math.max(top, lastSoundTop ?? 0);
 }
 document.addEventListener("visibilitychange", () => { if (state.me) render(); });
 
@@ -2160,6 +2207,7 @@ function render() {
       : `${up}/${nodes.length} machine${nodes.length === 1 ? "" : "s"} · ${running.length} agent${running.length === 1 ? "" : "s"}, ${working} working`}</span>`);
 
   loadRead();
+  syncRead();
   markRead();
   $("c-inbox").textContent = (state.messages || []).filter(m => m.status === "pending").length;
   $("c-agents").textContent = (state.agents || []).length;

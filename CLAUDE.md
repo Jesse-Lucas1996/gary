@@ -574,8 +574,8 @@ runs on linux, darwin, freebsd and windows across amd64/arm64/arm:
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o gary .
 ```
 
-`scripts/dashboard-check.sh` is a scripted browser check of `dashboard.html` (unread counts on the desk home,
-notifications, usage numbers) against a throwaway hub on a temp DB and temp HOME. It needs Node 20+ and
+`scripts/dashboard-check.sh` is a scripted browser check of `dashboard.html` (unread counts on the desk home and
+synced between two devices of one login, orchestrator-only chimes and pop-ups, usage numbers) against a throwaway hub on a temp DB and temp HOME. It needs Node 20+ and
 Playwright: `NODE=<node 20+> NODE_PATH=<dir holding node_modules/playwright> scripts/dashboard-check.sh [shot dir]`.
 
 Tests run against a temp-file DB (`t.TempDir()`), never the real store. Node
@@ -616,6 +616,10 @@ needs a network or a credential. What the suite must keep covering:
   spawn keeping its session, and the same over HTTP.
 - **PWA** — the app files served without a session under `/gary/`, and nothing
   else exempted.
+- **Read marks** — a person's highest read post per channel, kept per login and
+  only ever moving up: two sessions of one login see each other's reading, a
+  second login doesn't, a guest can't write one, and one chime per post across a
+  login's devices (`/api/read`, `/api/sound`, `read` in `/api/state`).
 - **Migration** — opening a database written by an older schema, preserving ids
   and FIFO order, defaulting the added columns, gaining the channel tables, and
   staying idempotent when `migrate()` runs again.
