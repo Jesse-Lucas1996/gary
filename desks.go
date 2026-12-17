@@ -86,11 +86,14 @@ type Task struct {
 	From      string `json:"from"`
 	To        string `json:"to"`
 	Body      string `json:"body"`
-	Status    string `json:"status"` // open|doing|done|cancelled
+	Status    string `json:"status"` // open|doing|waiting|done|cancelled
 	Result    string `json:"result,omitempty"`
 	MessageID int64  `json:"message_id"` // the message that told the assignee
 	CreatedAt int64  `json:"created_at"`
 	UpdatedAt int64  `json:"updated_at"`
+	// While waiting: what for, and since when (unix seconds). Both clear when the status moves on.
+	WaitingOn    string `json:"waiting_on,omitempty"`
+	WaitingSince int64  `json:"waiting_since,omitempty"`
 }
 
 type TaskSpec struct {
@@ -103,15 +106,18 @@ type TaskSpec struct {
 type TaskFilter struct {
 	Desk string `json:"desk,omitempty"`
 	To   string `json:"to,omitempty"`
-	Open bool   `json:"open,omitempty"` // open or doing only
+	Open bool   `json:"open,omitempty"` // open, doing or waiting only
 }
 
-var taskStatuses = map[string]bool{"open": true, "doing": true, "done": true, "cancelled": true}
+// waiting (task #202) is open work held up by something outside it (a review, a phone, a person), so the board
+// doesn't show it as being worked on. It needs a reason (--on), which clears when the status moves on.
+var taskStatuses = map[string]bool{"open": true, "doing": true, "waiting": true, "done": true, "cancelled": true}
 
-const taskCols = `id, desk, from_agent, to_agent, body, status, result, message_id, created_at, updated_at`
+const taskCols = `id, desk, from_agent, to_agent, body, status, result, message_id, created_at, updated_at, waiting_on, waiting_since`
 
 func scanTask(sc scanner, t *Task) error {
-	return sc.Scan(&t.ID, &t.Desk, &t.From, &t.To, &t.Body, &t.Status, &t.Result, &t.MessageID, &t.CreatedAt, &t.UpdatedAt)
+	return sc.Scan(&t.ID, &t.Desk, &t.From, &t.To, &t.Body, &t.Status, &t.Result, &t.MessageID, &t.CreatedAt, &t.UpdatedAt,
+		&t.WaitingOn, &t.WaitingSince)
 }
 
 // NewTask records a task and tells its assignee with an ordinary message, in one
@@ -172,10 +178,18 @@ func (s *Store) NewTask(spec TaskSpec) (Task, error) {
 // anyone the desk guard would let send to that desk. When someone other than the
 // creator closes it (done or cancelled), the creator gets the result as a
 // message that expects no reply, so an orchestrator learns its work came back
-// without polling the board.
-func (s *Store) SetTaskStatus(id int64, status, result, from string) (Task, error) {
+// without polling the board. waiting needs `on` (what it waits for); every other status takes none and clears it.
+// Who may set waiting is the same rule as doing.
+func (s *Store) SetTaskStatus(id int64, status, result, from, on string) (Task, error) {
 	if !taskStatuses[status] {
-		return Task{}, fmt.Errorf("unknown task status %q (want open, doing, done or cancelled)", status)
+		return Task{}, fmt.Errorf("unknown task status %q (want open, doing, waiting, done or cancelled)", status)
+	}
+	on = strings.TrimSpace(on)
+	if status == "waiting" && on == "" {
+		return Task{}, errors.New("waiting needs --on \"<what for>\"")
+	}
+	if status != "waiting" && on != "" {
+		return Task{}, fmt.Errorf("--on is only for waiting (not %s)", status)
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -199,9 +213,18 @@ func (s *Store) SetTaskStatus(id int64, status, result, from string) (Task, erro
 	if result != "" {
 		t.Result = result
 	}
-	if _, err := tx.Exec(`UPDATE tasks SET status=?, result=?, updated_at=? WHERE id=?`, status, t.Result, now, id); err != nil {
+	since := int64(0)
+	if status == "waiting" {
+		since = now
+		if t.Status == "waiting" && t.WaitingSince > 0 {
+			since = t.WaitingSince // still waiting (a new reason or result): the clock keeps running
+		}
+	}
+	if _, err := tx.Exec(`UPDATE tasks SET status=?, result=?, updated_at=?, waiting_on=?, waiting_since=? WHERE id=?`,
+		status, t.Result, now, on, since, id); err != nil {
 		return Task{}, fmt.Errorf("task #%d: %w", id, err)
 	}
+	t.WaitingOn, t.WaitingSince = on, since
 	closing := (status == "done" || status == "cancelled") && t.Status != status
 	t.Status, t.UpdatedAt = status, now
 	if closing && from != t.From {
@@ -252,7 +275,7 @@ func (s *Store) Tasks(f TaskFilter) ([]Task, error) {
 		args = append(args, f.To)
 	}
 	if f.Open {
-		q += ` AND status IN ('open','doing')`
+		q += ` AND status IN ('open','doing','waiting')`
 	}
 	rows, err := s.db.Query(q+` ORDER BY id DESC LIMIT 500`, args...)
 	if err != nil {
@@ -411,11 +434,12 @@ func registerDesks(mux *http.ServeMux, s *Store) {
 			Status string `json:"status"`
 			Result string `json:"result"`
 			From   string `json:"from"`
+			On     string `json:"on"`
 		}
 		if err := decode(r, &in); err != nil {
 			return nil, err
 		}
-		return s.SetTaskStatus(in.ID, in.Status, in.Result, in.From)
+		return s.SetTaskStatus(in.ID, in.Status, in.Result, in.From, in.On)
 	})
 	handle(mux, "/v1/locks", func(r *http.Request) (any, error) {
 		return nonNil(s.Locks())

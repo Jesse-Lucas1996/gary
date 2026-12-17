@@ -392,19 +392,19 @@ func taskCases(t *testing.T, b Backend) {
 	}
 	b.Recv("j-art")
 
-	if _, err := b.SetTaskStatus(task.ID, "finished", "", "j-art"); err == nil {
+	if _, err := b.SetTaskStatus(task.ID, "finished", "", "j-art", ""); err == nil {
 		t.Fatal("an unknown status must be rejected")
 	}
-	if _, err := b.SetTaskStatus(task.ID, "done", "", "n-orch"); !errors.Is(err, ErrGuard) {
+	if _, err := b.SetTaskStatus(task.ID, "done", "", "n-orch", ""); !errors.Is(err, ErrGuard) {
 		t.Fatalf("another desk closing the task: got %v, want the desk guard", err)
 	}
-	if _, err := b.SetTaskStatus(task.ID, "doing", "", "j-art"); err != nil {
+	if _, err := b.SetTaskStatus(task.ID, "doing", "", "j-art", ""); err != nil {
 		t.Fatal(err)
 	}
 	if inbox, _ := b.Inbox("j-orch"); len(inbox) != 0 {
 		t.Fatalf("progress is on the board, not in the creator's inbox: %+v", inbox)
 	}
-	done, err := b.SetTaskStatus(task.ID, "done", "logo.png in assets/", "j-art")
+	done, err := b.SetTaskStatus(task.ID, "done", "logo.png in assets/", "j-art", "")
 	if err != nil {
 		t.Fatal(err)
 	}

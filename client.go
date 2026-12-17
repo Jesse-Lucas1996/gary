@@ -148,10 +148,10 @@ func (c *Client) NewTask(spec TaskSpec) (Task, error) {
 	return t, c.getJSON("POST", "/v1/tasks/new", spec, &t, reqTimeout)
 }
 
-func (c *Client) SetTaskStatus(id int64, status, result, from string) (Task, error) {
+func (c *Client) SetTaskStatus(id int64, status, result, from, on string) (Task, error) {
 	var t Task
 	return t, c.getJSON("POST", "/v1/tasks/status",
-		map[string]any{"id": id, "status": status, "result": result, "from": from}, &t, reqTimeout)
+		map[string]any{"id": id, "status": status, "result": result, "from": from, "on": on}, &t, reqTimeout)
 }
 
 func (c *Client) GetTask(id int64) (Task, error) {

@@ -66,7 +66,9 @@ Channels (one message, every member):
 Desks (tasks and shared resources):
   gary task new --to <a> --from <me> [--desk <d>] <text>   record a task and message it to <a>
   gary task status <id> open|doing|done|cancelled --from <me> [--result <text>]
-  gary task list [--desk <d>] [--to <a>] [--open]          the board
+  gary task status <id> waiting --on "<what for>" --from <me>   held up by something outside the task
+                                                           (--on is required, and clears when the status moves on)
+  gary task list [--desk <d>] [--to <a>] [--open]          the board (--open: open, doing and waiting)
   gary task show <id>                                      one task
   gary lock <name> --by <me> [--ttl 2h] [--note <text>]    claim a phone, the DEV place, Sober...
   gary unlock <name> --by <me> [--force]                   free it (--force: operator only)
@@ -246,7 +248,8 @@ func run(args []string) error {
 		fs.StringVar(&o.from, "from", "", "you (task new, task status)")
 		fs.StringVar(&o.desk, "desk", "", "desk (task new; filter for task list)")
 		fs.StringVar(&o.result, "result", "", "what came of it (task status)")
-		fs.BoolVar(&o.open, "open", false, "only open or doing tasks (task list)")
+		fs.StringVar(&o.on, "on", "", "what it waits for (task status <id> waiting)")
+		fs.BoolVar(&o.open, "open", false, "only open, doing or waiting tasks (task list)")
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
@@ -761,15 +764,15 @@ func channelCmd(c conn, args []string, desc, agent string) error {
 }
 
 type taskOpts struct {
-	to, from, desk, result string
-	open, json             bool
+	to, from, desk, result, on string
+	open, json                 bool
 }
 
 // taskCmd is `gary task new|status|list|show`; like channelCmd it takes the
 // positionals left after the shared flag set has parsed.
 func taskCmd(c conn, args []string, o taskOpts) error {
 	const use = "usage: gary task new --to <a> --from <me> [--desk <d>] <text> | " +
-		"gary task status <id> open|doing|done|cancelled --from <me> [--result <text>] | " +
+		"gary task status <id> open|doing|waiting|done|cancelled --from <me> [--on <what for>] [--result <text>] | " +
 		"gary task list [--desk <d>] [--to <a>] [--open] | gary task show <id>"
 	if len(args) == 0 {
 		return fmt.Errorf("%s", use)
@@ -778,8 +781,12 @@ func taskCmd(c conn, args []string, o taskOpts) error {
 		if o.json {
 			return writeJSON(t)
 		}
-		fmt.Printf("task #%d [%s] desk %s, %s -> %s, updated %s\n\n%s\n", t.ID, t.Status, dash(t.Desk),
-			t.From, t.To, ago(t.UpdatedAt), t.Body)
+		fmt.Printf("task #%d [%s] desk %s, %s -> %s, updated %s\n", t.ID, t.Status, dash(t.Desk),
+			t.From, t.To, ago(t.UpdatedAt))
+		if t.Status == "waiting" {
+			fmt.Printf("waiting for: %s (%s)\n", t.WaitingOn, ago(t.WaitingSince))
+		}
+		fmt.Printf("\n%s\n", t.Body)
 		if t.Result != "" {
 			fmt.Printf("\nresult:\n%s\n", t.Result)
 		}
@@ -811,21 +818,25 @@ func taskCmd(c conn, args []string, o taskOpts) error {
 		})
 	case "status":
 		if len(args) != 3 || o.from == "" {
-			return fmt.Errorf("usage: gary task status <id> open|doing|done|cancelled --from <me> [--result <text>]")
+			return fmt.Errorf("usage: gary task status <id> open|doing|waiting|done|cancelled --from <me> [--on <what for>] [--result <text>]")
 		}
 		id, err := parseID(args[1])
 		if err != nil {
 			return err
 		}
 		return c.with(func(b Backend) error {
-			t, err := b.SetTaskStatus(id, args[2], o.result, o.from)
+			t, err := b.SetTaskStatus(id, args[2], o.result, o.from, o.on)
 			if err != nil {
 				return err
 			}
 			if o.json {
 				return writeJSON(t)
 			}
-			fmt.Printf("task #%d is %s\n", t.ID, t.Status)
+			if t.Status == "waiting" {
+				fmt.Printf("task #%d is waiting for: %s\n", t.ID, t.WaitingOn)
+			} else {
+				fmt.Printf("task #%d is %s\n", t.ID, t.Status)
+			}
 			return nil
 		})
 	case "show":
@@ -859,8 +870,12 @@ func taskCmd(c conn, args []string, o taskOpts) error {
 			tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 			fmt.Fprintln(tw, "ID\tDESK\tSTATUS\tFROM\tTO\tUPDATED\tTASK")
 			for _, t := range tasks {
+				body := oneline(t.Body)
+				if t.Status == "waiting" {
+					body = "[waiting for: " + oneline(t.WaitingOn) + "] " + body
+				}
 				fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\n", t.ID, dash(t.Desk), t.Status, t.From, t.To,
-					ago(t.UpdatedAt), oneline(t.Body))
+					ago(t.UpdatedAt), body)
 			}
 			return tw.Flush()
 		})

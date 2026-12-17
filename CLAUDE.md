@@ -163,8 +163,13 @@ Each person (Jesse, Nick) has a **desk**: an orchestrator plus workers, set with
   consecutive pending mail from the same sender and channel, none expecting a
   reply. All are acked together as the turn starts, exactly as one message is, so
   invariant 4 and reply gating are unchanged.
-- **Tasks** are rows (desk, from, assignee, status open|doing|done|cancelled,
-  result); `task new` also sends the assignee an ordinary message with the id. The
+- **Tasks** are rows (desk, from, assignee, status open|doing|waiting|done|cancelled,
+  result); `task new` also sends the assignee an ordinary message with the id.
+  `waiting` is open work held up by something outside it: it needs `--on "<what
+  for>"` (stored as `waiting_on`, with `waiting_since`), which clears when the
+  status moves on; `task list --open` includes it, and the board shows it in its
+  own group between Doing and Open, never as work in progress. Who may set it is
+  the rule for doing. An older binary reading a waiting task only shows the word. The
   dashboard opens on a desk home: chat with `orch-<desk>` in channel
   `orch-<desk>`, worker cards (agents with that desk, role not orchestrator), the
   task board and the shared strip (locks and shared agents). An admin lands on

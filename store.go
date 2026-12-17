@@ -283,6 +283,13 @@ func migrate(db *sql.DB) error {
 	if err := ensureColumn(db, "spawns", "profile_user", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
+	// Task #202: a task waiting on something says what, and since when.
+	if err := ensureColumn(db, "tasks", "waiting_on", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := ensureColumn(db, "tasks", "waiting_since", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
 	for _, c := range activityColumns {
 		if err := ensureColumn(db, "spawns", c[0], c[1]); err != nil {
 			return err

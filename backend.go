@@ -24,7 +24,7 @@ type Backend interface {
 	Recent(limit int) ([]Message, error)
 
 	NewTask(spec TaskSpec) (Task, error)
-	SetTaskStatus(id int64, status, result, from string) (Task, error)
+	SetTaskStatus(id int64, status, result, from, on string) (Task, error)
 	GetTask(id int64) (Task, error)
 	Tasks(f TaskFilter) ([]Task, error)
 	AcquireLock(name, by string, ttl time.Duration, note string) (Lock, error)

@@ -153,6 +153,35 @@ const go = (page, hash) => page.evaluate(h => (location.hash = h), hash);
   await page.screenshot({ path: out + "/usage-phone-landscape.png" });
   await ctx.close();
 }
+// 3) the task board's Waiting group (task #202)
+{
+  const task = (body, ...status) => {
+    const id = JSON.parse(execFileSync(bin, ["task", "new", "--to", "opus-9", "--from", "orch-jesse", "--json", body],
+      { env: process.env })).id;
+    if (status.length) execFileSync(bin, ["task", "status", String(id), ...status, "--from", "opus-9"], { env: process.env });
+    return id;
+  };
+  task("MBR: swing feels late on the phone");
+  task("gary: unread counts on the desk home", "doing");
+  task("MBR: Hands reach 5.0", "waiting", "--on", "orch-jesse's review");
+  task("MBR: phone play of build 93", "waiting", "--on", "the real phone (phone-real lock)");
+  task("Analytics Ctx types", "done", "--result", "fixed in 03992028");
+  await sleep(1200);
+  for (const [name, viewport] of [["desktop", { width: 1440, height: 900 }], ["phone-landscape", { width: 844, height: 390 }]]) {
+    const { ctx, page } = await open("admin", viewport, "#desk");
+    const board = await page.evaluate(() => [...document.querySelectorAll("#dk-board .dk-col h3")].map(h => h.textContent));
+    check(`${name}: board columns Open, Waiting, Doing, Done`, board.join("|") === "OPEN · 1|WAITING · 2|DOING · 1|DONE · 1", board);
+    const why = await page.evaluate(() => [...document.querySelectorAll("#dk-board .waiting .for")].map(e => e.textContent));
+    check(`${name}: each waiting card says what for`, why.length === 2 && why.every(w => w.startsWith("waiting for: ")), why);
+    const state = await page.evaluate(() => document.getElementById("dk-orchstate").textContent);
+    check(`${name}: the desk's counts keep waiting apart from running`, /1 task running · 2 waiting/.test(state), state);
+    await page.locator("#dk-board").scrollIntoViewIfNeeded();
+    await page.locator("#dk-board").screenshot({ path: `${out}/board-${name}.png` });
+    await page.screenshot({ path: `${out}/board-${name}-page.png` });
+    await ctx.close();
+  }
+}
+
 await browser.close();
 console.log(failures ? `${failures} FAILED` : "dashboard check: all passed");
 process.exit(failures ? 1 : 0);

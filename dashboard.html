@@ -252,6 +252,7 @@
   .status.t-open      { background: #24242b; color: var(--dim); }
   .status.t-doing     { background: #102c38; color: var(--cyan); }
   .status.t-done      { background: #14331d; color: var(--green); }
+  .status.t-waiting   { background: #33290f; color: #f2c14e; }
   .status.t-cancelled { background: #24242b; color: var(--faint); }
   .status.retracted   { background: #24242b; color: var(--faint); }
 
@@ -428,7 +429,9 @@
   .dk-w .meta span:first-child { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 
   /* tasks */
-  .dk-board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .dk-board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .dk-col.waiting .dk-t { border-color: #4a3d17; }
+  .dk-col.waiting .dk-t .for { color: #f2c14e; font-size: .7rem; margin-top: 4px; }
   .dk-col h3 { font-size: .7rem; color: var(--dim); margin: 0 0 6px; font-weight: 600; letter-spacing: .04em; }
   .dk-t { display: block; width: 100%; text-align: left; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px;
     padding: 8px; font: inherit; font-size: .78rem; margin-bottom: 6px; color: inherit; cursor: pointer; overflow-wrap: anywhere; }
@@ -1865,6 +1868,7 @@ function deskTasks(d) { return (state.tasks || []).filter(t => t.desk === d); }
 function currentTask(name) {
   const mine = (state.tasks || []).filter(t => t.to === name);
   return mine.filter(t => t.status === "doing").sort((a, b) => b.updated_at - a.updated_at)[0]
+      || mine.filter(t => t.status === "waiting").sort((a, b) => b.updated_at - a.updated_at)[0]
       || mine.filter(t => t.status === "open").sort((a, b) => a.id - b.id)[0] || null;
 }
 
@@ -1886,11 +1890,12 @@ function renderDeskChat(d) {
   const orch = "orch-" + d, chan = (state.channels || []).find(c => c.name === orch);
   const sp = spawnOf(orch), st = liveState(sp);
   const doing = deskTasks(d).filter(t => t.status === "doing").length;
+  const waiting = deskTasks(d).filter(t => t.status === "waiting").length; // held up, not being worked on
   $("dk-av").textContent = ("O" + d[0]).toUpperCase();
   $("dk-orch").textContent = orch;
   const words = {working: "working", stuck: "working (one step a long time)", idle: "idle", offline: "node offline", stopped: "not running"}[st];
   paint("dk-orchstate", `<span class="dk-dot ${dotClass(st) || (st === "idle" ? "" : "")}"></span>${esc(words)}${
-    doing ? ` · ${doing} task${doing === 1 ? "" : "s"} running` : ""}`);
+    doing ? ` · ${doing} task${doing === 1 ? "" : "s"} running` : ""}${waiting ? ` · ${waiting} waiting` : ""}`);
   $("dk-orchstate").className = "dk-orchstate " + (st === "working" || st === "stuck" ? "working" : "");
   const posts = chan ? roomPosts(orch) : [];
   const el = $("dk-msgs");
@@ -1932,7 +1937,7 @@ function renderWorkers(d) {
     else if (st === "stopped") { line = "Not running"; cls = "idle"; }
     else { line = sp && sp.last_turn_at ? `Idle · last turn ${ago(sp.last_turn_at)}` : "Idle · waiting for mail"; cls = "idle"; }
     if (st === "stuck") line += ` (one step ${shortDur(now - sp.step_at)})`;
-    const left = t ? `task #${t.id}` : esc(a.role || "worker");
+    const left = t ? `task #${t.id}${t.status === "waiting" ? " · waiting" : ""}` : esc(a.role || "worker");
     const right = st === "stuck" ? `<span class="bad">looks stuck</span>` : age;
     return `<button type="button" class="dk-w ${st === "stuck" ? "stuck" : ""}" data-worker="${esc(a.name)}">
       <div class="top"><span class="dk-dot ${dotClass(st)}"></span><span class="nm">${esc(a.name)}</span>${runtimeBadge(sp)}</div>
@@ -1947,10 +1952,14 @@ function renderBoard(d) {
   const all = deskTasks(d), now = Date.now() / 1000;
   const open = all.filter(t => t.status === "open").sort((a, b) => a.id - b.id);
   const doing = all.filter(t => t.status === "doing").sort((a, b) => a.id - b.id);
+  const waiting = all.filter(t => t.status === "waiting").sort((a, b) => a.id - b.id);
   const done = all.filter(t => t.status === "done").sort((a, b) => b.updated_at - a.updated_at).slice(0, 10);
-  const card = (t, sub) => `<button type="button" class="dk-t" data-task="${t.id}">#${t.id} ${esc(taskTitle(t))}<div class="who">${sub}</div></button>`;
+  const card = (t, sub) => `<button type="button" class="dk-t" data-task="${t.id}">#${t.id} ${esc(taskTitle(t))}${
+    t.status === "waiting" ? `<div class="for">waiting for: ${esc(t.waiting_on || "?")}</div>` : ""}<div class="who">${sub}</div></button>`;
   const col = (name, cls, items, sub) => `<div class="dk-col ${cls}"><h3>${name} · ${items.length}</h3>${items.map(t => card(t, sub(t))).join("")}</div>`;
+  // Waiting sits between Open and Doing: held-up work, never counted as being worked on.
   paint("dk-board", col("OPEN", "", open, t => esc(t.to) + " · " + ago(t.created_at))
+    + col("WAITING", "waiting", waiting, t => esc(t.to) + " · for " + shortDur(now - (t.waiting_since || t.updated_at)))
     + col("DOING", "", doing, t => esc(t.to) + " · " + shortDur(now - t.updated_at))
     + col("DONE", "done", done, t => esc(t.to) + (t.result ? " · " + esc(firstLineOf(t.result, 60)) : "")));
   document.querySelectorAll("#dk-board [data-task]").forEach(b => b.onclick = () => openTask(+b.dataset.task));
@@ -1962,7 +1971,8 @@ function openTask(id) {
   if (!t) return;
   const when = u => u ? `${hhmm(u)} (${ago(u)})` : "—";
   $("task-body").innerHTML = `<h3>#${t.id} ${esc(taskTitle(t))}</h3>
-    <div class="times">${esc(t.status)} · ${esc(t.from)} → ${esc(t.to)} · desk ${esc(t.desk || "—")}</div>
+    <div class="times">${esc(t.status)} · ${esc(t.from)} → ${esc(t.to)} · desk ${esc(t.desk || "—")}</div>${
+      t.status === "waiting" ? `<div><div class="lbl">Waiting for</div><div class="txt">${esc(t.waiting_on || "")} · since ${when(t.waiting_since)}</div></div>` : ""}
     <div><div class="lbl">Brief</div><div class="txt">${rich(t.body)}</div></div>
     <div><div class="lbl">Result</div><div class="txt">${t.result ? rich(t.result) : '<span style="color:var(--faint)">none yet</span>'}</div></div>
     <div class="times">created ${when(t.created_at)} · updated ${when(t.updated_at)}</div>
@@ -2170,16 +2180,17 @@ function renderDesks() {
   const tasks = state.tasks || [];
   const byDesk = {};
   for (const t of tasks) (byDesk[t.desk || "unassigned"] ||= []).push(t);
-  const rank = {doing: 0, open: 1, done: 2, cancelled: 3};
+  const rank = {doing: 0, waiting: 1, open: 2, done: 3, cancelled: 4};
   const desks = Object.keys(byDesk).sort();
   $("desks-empty").style.display = desks.length ? "none" : "block";
   paint("desks", desks.map(d => {
     const all = byDesk[d];
-    const live = all.filter(t => t.status === "open" || t.status === "doing")
+    const live = all.filter(t => t.status === "open" || t.status === "doing" || t.status === "waiting")
       .sort((a, b) => rank[a.status] - rank[b.status] || a.id - b.id);
     const closed = all.filter(t => t.status === "done" || t.status === "cancelled").slice(0, 5);
     const row = t => `<div class="task"><span class="status t-${esc(t.status)}">${esc(t.status)}</span>
-      <span class="tbody" title="${esc(t.result || "")}">#${t.id} ${esc(t.body.split("\n")[0])}</span>
+      <span class="tbody" title="${esc(t.result || "")}">#${t.id} ${esc(t.body.split("\n")[0])}${
+        t.status === "waiting" ? ` <span class="sub">· waiting for: ${esc(t.waiting_on || "?")}</span>` : ""}</span>
       <span class="tmeta">${esc(t.from)} → ${esc(t.to)} · ${ago(t.updated_at)}</span></div>`;
     return `<div class="card desk"><h3>${esc(d)}<span class="sub">${live.length} open</span></h3>
       ${live.map(row).join("")}${closed.map(row).join("")}</div>`;
