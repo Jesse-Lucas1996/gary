@@ -997,8 +997,12 @@ func (s *Store) Spawn(spec SpawnSpec) (int64, error) {
 	if rt == "" {
 		rt = "claude"
 	}
-	if rt != "claude" && rt != "codex" {
-		return 0, fmt.Errorf("unknown runtime %q (want claude or codex)", rt)
+	if rt != "claude" && rt != "codex" && rt != "agy" {
+		return 0, fmt.Errorf("unknown runtime %q (want claude, codex or agy)", rt)
+	}
+	if rt == "agy" && spec.ProfileUser != "" {
+		// agy has no managed sign-in profile; never fall back to another account.
+		return 0, fmt.Errorf("%w: runtime agy does not support profile_user", ErrGuard)
 	}
 	now := time.Now().Unix()
 	res, err := s.db.Exec(`

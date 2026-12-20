@@ -42,8 +42,12 @@ func runNode(ctx context.Context, b Backend, node, claudeBin string, turnLimit t
 		node = h
 	}
 	if _, err := exec.LookPath(claudeBin); err != nil {
-		return fmt.Errorf("%q not found on PATH — a node needs Claude Code installed and "+
-			"authenticated (or pass --claude-bin): %w", claudeBin, err)
+		// A node that only hosts agy agents does not need Claude Code.
+		if _, agyErr := exec.LookPath("agy"); agyErr != nil {
+			return fmt.Errorf("%q not found on PATH — a node needs Claude Code installed and "+
+				"authenticated (or pass --claude-bin), or agy: %w", claudeBin, err)
+		}
+		fmt.Fprintf(os.Stderr, "gary node: %q not found; claude agents will fail here; codex and agy agents do not use it\n", claudeBin)
 	}
 	r := &runner{b: b, node: node, claudeBin: claudeBin, turnLimit: turnLimit, running: map[string]bool{}}
 
@@ -244,6 +248,9 @@ func (r *runner) turn(ctx context.Context, sp *Spawn, session string, ms []Messa
 	if runtimeOf(sp) == "codex" {
 		return r.codexTurn(ctx, sp, session, ms, step)
 	}
+	if runtimeOf(sp) == "agy" {
+		return r.agyTurn(ctx, sp, session, ms, step)
+	}
 	args := []string{"-p", "--output-format", "stream-json", "--verbose", "--permission-mode", sp.PermissionMode}
 	if session == "" {
 		args = append(args, "--session-id", newSessionID())
@@ -353,6 +360,184 @@ func (r *runner) codexTurn(ctx context.Context, sp *Spawn, session string, ms []
 		return "", res.thread, fmt.Errorf("codex exited without finishing the turn")
 	}
 	return res.last, res.thread, nil
+}
+
+// agyMode maps a spawn's permission mode to agy's flags. agy's --mode takes only
+// accept-edits, auto or plan; bypass is the separate --dangerously-skip-permissions
+// flag, reachable only from bypassPermissions, which only an explicit --yolo sets.
+func agyMode(pm string) ([]string, error) {
+	switch pm {
+	case "", "acceptEdits", "default":
+		return []string{"--mode", "accept-edits"}, nil
+	case "plan":
+		return []string{"--mode", "plan"}, nil
+	case "bypassPermissions":
+		return []string{"--dangerously-skip-permissions"}, nil
+	}
+	return nil, fmt.Errorf("agy: unsupported permission mode %q", pm)
+}
+
+// agyTurn is turn for an agy agent: `agy --print=<prompt> --output-format
+// stream-json`, resumed by conversation id. Like codex, agy has no appended
+// system prompt, so a fresh conversation gets gary's framing at the head of its
+// first message and keeps it from then on. The argv is constants plus typed
+// fields (invariant 9). There is no managed login: agy runs as the node's user.
+func (r *runner) agyTurn(ctx context.Context, sp *Spawn, session string, ms []Message, step func(string)) (string, string, error) {
+	if sp.ProfileUser != "" {
+		return "", "", fmt.Errorf("agy: profile_user is not supported")
+	}
+	modeArgs, err := agyMode(sp.PermissionMode)
+	if err != nil {
+		return "", "", err
+	}
+	prompt := inboundBatch(ms)
+	if session == "" {
+		prompt = systemPrompt(sp) + "\n---\n\n" + prompt
+	}
+	args := append([]string{}, modeArgs...)
+	if sp.Model != "" {
+		args = append(args, "--model", sp.Model)
+	}
+	args = append(args, "--effort", "medium", "--disable-slash-commands", "--output-format", "stream-json", "--print="+prompt)
+	if session != "" {
+		args = append(args, "--conversation", session)
+	}
+	if r.turnLimit > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, r.turnLimit)
+		defer cancel()
+	}
+	cmd := exec.CommandContext(ctx, "agy", args...)
+	cmd.Dir = sp.Repo
+	cmd.Stderr = os.Stderr
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return "", "", fmt.Errorf("agy: %w", err)
+	}
+	if err := cmd.Start(); err != nil {
+		return "", "", fmt.Errorf("agy: %w", err)
+	}
+	res := readAgyStream(stdout, step)
+	conv := res.conversation
+	if conv == "" {
+		conv = session // a resumed turn keeps its conversation
+	}
+	waitErr := cmd.Wait()
+	// Every failure names what went wrong without echoing the prompt, the
+	// response or any environment, so an expected reply is never lost silently.
+	if problem := res.problem(); problem != "" {
+		if waitErr != nil {
+			problem += " (" + waitErr.Error() + ")"
+		}
+		return "", conv, errors.New(problem)
+	}
+	if waitErr != nil {
+		return "", conv, fmt.Errorf("agy: %w", waitErr)
+	}
+	if conv == "" {
+		return "", "", fmt.Errorf("agy returned no conversation id; the next turn could not resume")
+	}
+	return res.response, conv, nil
+}
+
+type agyResult struct {
+	conversation, status, response string
+	denied                         []string // names of actions agy refused to take
+	found                          bool
+}
+
+// problem says in one line why a finished stream is not a usable answer, or ""
+// when it is one. It never repeats the response text.
+func (res agyResult) problem() string {
+	if !res.found {
+		return "agy exited without a result"
+	}
+	denied := ""
+	if len(res.denied) > 0 {
+		denied = "; denied actions: " + strings.Join(res.denied, ", ") +
+			" (allow them in agy's settings, or spawn with a wider permission mode)"
+	}
+	if res.status != "SUCCESS" {
+		return "agy reported status " + clip(res.status, 40) + denied
+	}
+	if strings.TrimSpace(res.response) == "" {
+		return "agy returned an empty response" + denied
+	}
+	return ""
+}
+
+// readAgyStream is readStream for agy's JSONL events: init carries the
+// conversation id, step_update becomes a step while a tool is active, and result
+// ends the turn. It reads to EOF; lines it cannot parse are skipped.
+func readAgyStream(rd io.Reader, step func(string)) agyResult {
+	var res agyResult
+	br := bufio.NewReader(rd)
+	for {
+		line, err := br.ReadBytes('\n')
+		if len(line) > 0 {
+			var ev struct {
+				Event string `json:"event"`
+				Init  struct {
+					ConversationID string `json:"conversation_id"`
+				} `json:"init"`
+				ConversationID string `json:"conversation_id"`
+				StepUpdate     struct {
+					State    string `json:"state"`
+					StepType string `json:"step_type"`
+					ToolName string `json:"tool_name"`
+				} `json:"step_update"`
+				Result struct {
+					ConversationID string `json:"conversation_id"`
+					Status         string `json:"status"`
+					Response       string `json:"response"`
+					Denied         []struct {
+						Action string `json:"action"`
+					} `json:"denied_actions"`
+				} `json:"result"`
+			}
+			if json.Unmarshal(line, &ev) == nil {
+				switch ev.Event {
+				case "init":
+					if id := firstNonEmpty(ev.ConversationID, ev.Init.ConversationID); id != "" {
+						res.conversation = id
+					}
+				case "step_update":
+					if ev.StepUpdate.State == "ACTIVE" {
+						switch {
+						case ev.StepUpdate.ToolName != "":
+							step(clip(ev.StepUpdate.ToolName, maxStep))
+						case ev.StepUpdate.StepType != "":
+							step(ev.StepUpdate.StepType)
+						}
+					}
+				case "result":
+					res.found = true
+					res.status, res.response = ev.Result.Status, ev.Result.Response
+					if ev.Result.ConversationID != "" {
+						res.conversation = ev.Result.ConversationID
+					}
+					res.denied = nil
+					for _, d := range ev.Result.Denied {
+						if d.Action != "" && len(res.denied) < 5 {
+							res.denied = append(res.denied, clip(d.Action, 40))
+						}
+					}
+				}
+			}
+		}
+		if err != nil {
+			return res
+		}
+	}
+}
+
+func firstNonEmpty(ss ...string) string {
+	for _, s := range ss {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
 }
 
 type codexResult struct {

@@ -379,6 +379,7 @@
   .dk-badge { font-size: .62rem; padding: 1px 6px; border-radius: 6px; font-weight: 700; letter-spacing: .02em; }
   .dk-badge.cl { background: #3a2a1c; color: #ffb98a; }
   .dk-badge.cx { background: #1c2c3a; color: #8ac8ff; }
+  .dk-badge.ag { background: #2a2c1c; color: #d8e08a; }
   .dk-badge.fb { background: #3a1c34; color: #ff9ae6; }
 
   /* chat with the orchestrator */
@@ -824,7 +825,7 @@
       <label class="field"><span>repo (working directory on that machine)</span><input name="repo" autocomplete="off"></label>
       <div class="row2">
         <label class="field"><span>model</span><input name="model" list="agent-models" autocomplete="off" placeholder="default"></label>
-        <label class="field"><span>runtime</span><select name="runtime"><option>claude</option><option>codex</option></select></label>
+        <label class="field"><span>runtime</span><select name="runtime"><option>claude</option><option>codex</option><option>agy</option></select></label>
       </div>
       <datalist id="agent-models"></datalist>
       <label class="field"><span>permissions</span><select name="permission_mode">
@@ -1400,7 +1401,8 @@ function agentFormChanged() {
   const f = $("agent-form").elements, name = f.name.value.trim();
   $("agent-spawn").style.display = f.node.value ? "" : "none";
   $("agent-go").textContent = f.node.value ? "Start" : "Register";
-  const profiles = f.node.value === state.cli_profile_node ? state.cli_profile_users : [];
+  // agy has no managed sign-in profile: hide the picker and never send one.
+  const profiles = f.node.value === state.cli_profile_node && f.runtime.value !== "agy" ? state.cli_profile_users : [];
   const profileUser = f.profile_user.value;
   $("agent-cli-profile").hidden = !profiles?.length;
   f.profile_user.replaceChildren(new Option("Server default", ""),
@@ -1806,6 +1808,7 @@ function nodeUp(name) {
 function runtimeBadge(sp) {
   if (!sp) return "";
   if ((sp.runtime || "") === "codex") return `<span class="dk-badge cx">CODEX</span>`;
+  if ((sp.runtime || "") === "agy") return `<span class="dk-badge ag">AGY</span>`;
   if (/fable/i.test(sp.model || "")) return `<span class="dk-badge fb">FABLE</span>`;
   return `<span class="dk-badge cl">CLAUDE</span>`;
 }
@@ -2345,6 +2348,7 @@ $("agent-form").onsubmit = createAgent;
 $("agent-copy").onchange = e => copyFrom(e.target.value);
 $("agent-form").elements.name.oninput = agentFormChanged;
 $("agent-form").elements.node.onchange = agentFormChanged;
+$("agent-form").elements.runtime.onchange = agentFormChanged;
 $("cli-signin").onclick = () => {
   $("cli-dlg").showModal();
   resetCLILogin();

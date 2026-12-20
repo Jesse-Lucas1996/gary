@@ -418,6 +418,9 @@ func registerAPI(mux *http.ServeMux, s *Store, o serveOpts) {
 		if err := decode(r, &spec); err != nil {
 			return nil, err
 		}
+		if spec.Runtime == "agy" && (spec.ProfileUser != "" || r.URL.Path == "/v1/spawn/profile") {
+			return nil, fmt.Errorf("%w: runtime agy does not support profile_user", ErrGuard)
+		}
 		if spec.ProfileUser != "" || r.URL.Path == "/v1/spawn/profile" {
 			if !o.cliLogin.allows(spec.ProfileUser) || spec.Node != o.cliLogin.node || !o.users.exists(spec.ProfileUser) {
 				return nil, fmt.Errorf("%w: this account has no CLI profile on that node", ErrGuard)

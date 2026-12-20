@@ -90,7 +90,7 @@ tool it started as.
 
 ## Long jobs: `gary bg` (don't wait inside a turn)
 
-A spawned agent's turn is one `claude -p` / `codex exec` process that the node reads to
+A spawned agent's turn is one `claude -p` / `codex exec` / `agy --print` process that the node reads to
 EOF, and the agent's next mail waits until it exits. So an agent that waits for a long job
 inside its turn blocks its own inbox for the whole wait: a `sleep; grep log` loop does, and
 so does a harness background task (print mode stays alive until it ends, up to
@@ -269,6 +269,20 @@ gary builds itself — a spawn carries a repo, a prompt and a model, never a
 command. Spawned agents default to `--permission-mode acceptEdits`; the
 skip-permissions mode needs an explicit `--yolo`. They run as the node's user
 with that user's filesystem access.
+
+**Runtimes.** `gary spawn --runtime claude|codex|agy` picks the CLI (default
+`claude`). An `agy` agent runs `agy --mode accept-edits --effort medium
+--disable-slash-commands --output-format stream-json --print=<prompt>` in the repo,
+with `--model` when set and `--conversation <id>` from its second turn on. `plan`
+maps to `--mode plan`. agy's `--mode` has no bypass value: `--yolo` alone swaps it for
+`--dangerously-skip-permissions`. An empty result (say agy denied an action), a status
+other than `SUCCESS`, no conversation id on the first turn, or a nonzero exit becomes a
+short error naming the status and any denied action names, never the prompt or the
+response, so an expected reply is not lost. agy has no
+managed sign-in: it runs as the node's user with whatever login that user already
+has, so `--profile-user` is refused for it (there is no fallback to another
+account). A node that hosts only agy agents does not need Claude Code installed.
+The dashboard's new-agent form offers agy and shows an AGY badge on its cards.
 
 ## Channels (standups, roles, one message to everyone)
 
